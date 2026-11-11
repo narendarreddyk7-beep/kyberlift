@@ -20,6 +20,8 @@ from pydantic import ValidationError
 from kyberlift import __version__
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
 from kyberlift.crypto_graph import build_graph
+from kyberlift.migration_planner import build_plan, render_plan_text
+from kyberlift.recipe_engine import load_recipes
 from kyberlift.risk_engine import (
     ContextError,
     DataSensitivity,
@@ -279,6 +281,43 @@ def graph(
     """Export the crypto usage graph (repository, files, operations, algorithms, libraries) as JSON."""
     g = build_graph(_load_result(path, from_findings))
     _emit(g.model_dump_json(indent=2) + "\n", output, f"usage graph ({len(g.nodes)} nodes, {len(g.edges)} edges)")
+
+
+def _context_from(context: Path | None) -> RiskContext:
+    try:
+        return load_context(context) if context is not None else RiskContext()
+    except ContextError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+
+
+@app.command()
+def plan(
+    path: Annotated[Path | None, typer.Argument(help="Directory to scan. Omit when using --from-findings.")] = None,
+    from_findings: Annotated[Path | None, typer.Option(help="Use a JSON file written by 'kyberlift scan'.")] = None,
+    context: Annotated[Path | None, typer.Option(help="Risk context JSON file (see 'kyberlift report').")] = None,
+    output_format: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.text,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write the plan to this file.")] = None,
+) -> None:
+    """Produce a migration plan. Read-only: no source file is modified and no patch is generated."""
+    p = build_plan(_load_result(path, from_findings), _context_from(context))
+    rendered = p.model_dump_json(indent=2) + "\n" if output_format is OutputFormat.json else render_plan_text(p)
+    _emit(rendered, output, f"migration plan {p.plan_id} ({len(p.items)} planned change(s))")
+
+
+@app.command()
+def recipes(
+    recipe_id: Annotated[str | None, typer.Argument(help="Show one recipe in full (JSON).")] = None,
+) -> None:
+    """List the available migration recipes."""
+    available = load_recipes()
+    if recipe_id is not None:
+        if recipe_id not in available:
+            raise _fail(f"Unknown recipe {recipe_id!r}. Available: {', '.join(available)}", EXIT_USAGE)
+        typer.echo(available[recipe_id].model_dump_json(indent=2))
+        return
+    for r in available.values():
+        typer.echo(f"{r.recipe_id}  v{r.version}  {r.name}")
+        typer.echo(f"    {r.transformation.summary}")
 
 
 @app.command()

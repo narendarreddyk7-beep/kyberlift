@@ -120,7 +120,10 @@ def categorize(f: Finding) -> Category:
 
 def _automation(f: Finding) -> Automation:
     rule, attrs = f.source_evidence.rule_id, f.source_evidence.attributes
-    planned = "A deterministic recipe is planned but not implemented yet; no automated change is available."
+    planned = (
+        "A recipe can plan this change (kyberlift plan). Automated patch generation is not implemented yet, "
+        "so no automated change is available."
+    )
     if rule == "go-tls-explicit-classical-groups":
         return Automation(supported=False, recipe_id="go-tls-pq-readiness", note=planned)
     if rule == "go-tls-default-groups" and f.quantum_relevance is QuantumRelevance.QUANTUM_VULNERABLE:

@@ -254,7 +254,7 @@ def _classify_tls_defaults(attrs: dict[str, Any], ctx: ModuleContext) -> Classif
             "even when built with a newer toolchain.",
             what,
             "Plan a reviewed upgrade of the go.mod go line to 1.24 or newer (recipe "
-            "'go-toolchain-pq-readiness', planned), then verify builds, tests and peer compatibility.",
+            "'go-toolchain-pq-readiness'; see 'kyberlift plan'), then verify builds, tests and peer compatibility.",
         )
     return Classification(
         QuantumRelevance.HYBRID_POST_QUANTUM,
@@ -282,7 +282,7 @@ def classify(rule_id: str, attrs: dict[str, Any], ctx: ModuleContext) -> Classif
             "sessions are exposed to harvest-now-decrypt-later.",
             "A crypto/tls configuration restricts key exchange to classical elliptic-curve groups.",
             "Review why the list is pinned. If peers allow it, add a hybrid group such as "
-            "X25519MLKEM768 while keeping a classical fallback (recipe 'go-tls-pq-readiness', planned) "
+            "X25519MLKEM768 while keeping a classical fallback (recipe 'go-tls-pq-readiness'; see 'kyberlift plan') "
             "and verify with a handshake test. " + _PEER_NOTE,
         )
     if rule_id == "go-tls-explicit-pq-groups":

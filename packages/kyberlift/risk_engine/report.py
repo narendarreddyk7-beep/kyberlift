@@ -98,7 +98,7 @@ def render_markdown(r: MigrationReport) -> str:
             return [*out, empty, ""]
         for fid in id_list:
             f, a = by_id[fid].finding, by_id[fid].assessment
-            recipe = f" — planned recipe `{a.automation.recipe_id}`" if a.automation.recipe_id else ""
+            recipe = f" — recipe `{a.automation.recipe_id}`" if a.automation.recipe_id else ""
             out.append(f"- `{fid}` [{a.risk_level.value}] {f.algorithm} — `{f.file_path}:{f.start_line}`{recipe}")
         return [*out, ""]
 
@@ -127,7 +127,7 @@ def render_markdown(r: MigrationReport) -> str:
         "### By cryptographic purpose",
         "",
         *table(r.by_purpose),
-        *listing("Migration candidates", r.migration_candidates, "None. No finding matches a planned recipe."),
+        *listing("Migration candidates", r.migration_candidates, "None. No finding matches a recipe."),
         *listing("Manual / expert review", r.manual_review, "None."),
         *listing("Needs context", r.needs_context, "None."),
         *listing("Known post-quantum usage", r.post_quantum_usage, "None detected."),

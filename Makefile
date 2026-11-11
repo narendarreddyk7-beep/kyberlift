@@ -1,5 +1,5 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo dev clean
+.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo dev clean
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -34,6 +34,9 @@ cbom-demo: ## export a validated CycloneDX 1.7 CBOM for the classical TLS fixtur
 
 report-demo: ## risk report for the classical TLS fixture using the example context
 	$(PY)/kyberlift report ./examples/go/classical-tls --context examples/context.example.json
+
+plan-demo: ## migration plan for the classical TLS fixture (read-only)
+	$(PY)/kyberlift plan ./examples/go/classical-tls
 
 dev: ## start local services (PostgreSQL only until the API exists)
 	docker compose up -d postgres

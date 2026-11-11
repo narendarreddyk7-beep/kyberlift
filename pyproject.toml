@@ -20,6 +20,7 @@ where = ["packages"]
 
 [tool.setuptools.package-data]
 "kyberlift.cbom" = ["schemas/*.json"]
+"kyberlift.recipe_engine" = ["definitions/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

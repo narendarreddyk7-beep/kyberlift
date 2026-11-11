@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report and usage graph work. Migration planning,
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph and migration planning work. Patch generation,
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -80,6 +80,22 @@ unless you state that the data is a long-lived secret on an internet-exposed pat
 never CRITICAL; undetermined usage stays UNKNOWN. `graph` exports repository, file, operation,
 algorithm and library nodes with CONFIRMED or INFERRED edges. Peers are not modelled.
 
+### Migration plan
+
+```bash
+.venv/bin/kyberlift recipes
+.venv/bin/kyberlift plan ./examples/go/classical-tls
+.venv/bin/kyberlift plan ./examples/go/legacy-toolchain-tls --format json -o plan.json
+```
+
+`plan` is read-only. For each finding a recipe applies to, it evaluates the recipe's documented
+preconditions against scan facts and reports `READY_FOR_REVIEW` (all satisfied), `NEEDS_CONTEXT`
+(something could not be determined) or `BLOCKED` (a precondition fails), with affected files,
+required tests, dependencies on other systems, limitations and rollback. Findings without a
+recipe (RSA, ECDSA, ECDH, certificates, capped TLS versions) are listed for expert review.
+Two recipes exist: `go-tls-pq-readiness` and `go-toolchain-pq-readiness` (see `recipes/README.md`).
+Generating and applying patches are separate, explicitly approved steps that are not built yet.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -89,7 +105,8 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
-packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, cli
+packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
+                        migration_planner, cli
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema

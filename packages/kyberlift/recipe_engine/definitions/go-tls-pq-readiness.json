@@ -1,0 +1,45 @@
+{
+  "recipe_id": "go-tls-pq-readiness",
+  "version": "1.0.0",
+  "name": "Go TLS post-quantum readiness",
+  "description": "A crypto/tls configuration pins CurvePreferences to classical groups, which removes Go's default hybrid post-quantum group. The recipe adds the X25519MLKEM768 hybrid group to the explicit list and keeps every existing classical group as a fallback.",
+  "supported_languages": ["go"],
+  "supported_library_versions": {"go.mod go line": ">= 1.24", "library": "crypto/tls (standard library)"},
+  "applies_to_rules": ["go-tls-explicit-classical-groups"],
+  "preconditions": [
+    {"id": "explicit-classical-literal", "description": "CurvePreferences is a literal list consisting only of crypto/tls classical group constants, detected with HIGH confidence in a fully parsed file."},
+    {"id": "go-line-supports-hybrid", "description": "The module's go.mod declares go 1.24 or newer, the first release whose crypto/tls defines X25519MLKEM768."},
+    {"id": "tls13-allowed", "description": "The same configuration does not cap MaxVersion below TLS 1.3 (hybrid groups are only negotiated in TLS 1.3)."},
+    {"id": "hybrid-not-disabled", "description": "The module does not disable the hybrid group with a godebug tlsmlkem=0 line or //go:debug directive."},
+    {"id": "not-test-code", "description": "The finding is not in a _test.go file."}
+  ],
+  "transformation": {
+    "kind": "go-tls-add-hybrid-group",
+    "summary": "Insert tls.X25519MLKEM768 as the first element of the CurvePreferences literal; leave every other element and all unrelated code unchanged."
+  },
+  "expected_security_property": "The endpoint offers (client) or accepts (server) the X25519MLKEM768 hybrid key exchange. A session that negotiates it stays confidential against an attacker who records the traffic and later obtains a quantum computer, provided ML-KEM-768 or X25519 remains secure. Sessions with peers that do not support the group still use a classical group.",
+  "compatibility_requirements": [
+    "Build environments (CI, container images, developer machines) must use Go 1.24 or newer.",
+    "Peers that do not support X25519MLKEM768 fall back to a listed classical group; the classical groups must stay in the list.",
+    "The hybrid key share makes the ClientHello larger (over 1 kB of extra key material); some middleboxes and legacy TLS stacks mishandle large ClientHellos. Test against real peers before rollout."
+  ],
+  "verification_steps": [
+    "gofmt reports no formatting changes for the patched file.",
+    "go build ./... and go vet ./... succeed.",
+    "Existing tests pass.",
+    "Local handshake between two patched endpoints negotiates X25519MLKEM768.",
+    "Local handshake between a patched endpoint and a classical-only peer still succeeds with a classical group."
+  ],
+  "rollback_instructions": "Revert the patch (git revert, or apply the reverse diff recorded with the patch). The change is confined to the CurvePreferences list, so removing tls.X25519MLKEM768 restores the previous behaviour.",
+  "limitations": [
+    "Does not guarantee post-quantum key exchange with any particular peer: the negotiated group depends on what the peer supports.",
+    "Does not change certificates or their signature algorithms; authentication stays classical.",
+    "Does not cover tls.Config values whose groups are computed at runtime.",
+    "Go ignores the order of CurvePreferences; placing the hybrid group first is for readability only."
+  ],
+  "references": [
+    "https://pkg.go.dev/crypto/tls#Config",
+    "https://csrc.nist.gov/pubs/fips/203/final",
+    "https://go.dev/doc/godebug"
+  ]
+}

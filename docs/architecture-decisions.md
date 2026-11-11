@@ -98,3 +98,22 @@ Modelling choices that are judgement calls, not mandated by the spec:
   families) and primitive `unknown`.
 * `protocolProperties.version` and `cipherSuites` are omitted because they are not determined.
 * Lifecycle phase is `pre-build` (source analysis).
+
+## ADR-011 — Recipes: declarative definition plus coded precondition checks (2026-11-11)
+A recipe is a JSON document (all fields required by the spec, plus `applies_to_rules`, `version`
+and `references`) and a Python checker that evaluates each documented precondition against scan
+facts. A check answers SATISFIED, NOT_SATISFIED or UNKNOWN; a precondition with no implemented
+check is UNKNOWN. Plan state follows from the checks: any NOT_SATISFIED -> BLOCKED, otherwise any
+UNKNOWN -> NEEDS_CONTEXT, otherwise READY_FOR_REVIEW.
+
+* `go-tls-pq-readiness` adds `tls.X25519MLKEM768` (not the Go 1.26 SecP hybrids) because it is the
+  group available from the minimum supported go line, 1.24. Existing classical groups are kept.
+* `go-toolchain-pq-readiness` raises the go line to exactly 1.24, the smallest change that turns
+  the default hybrid on; choosing a newer release is left to the reviewer.
+* A `CurvePreferences` assignment (`cfg.CurvePreferences = ...`) is NEEDS_CONTEXT because the
+  MaxVersion of the receiving config is not resolved.
+
+## ADR-012 — Migration state machine
+`migration_planner/states.py` lists every allowed transition. Verified is reachable only through
+PATCH_PREPARED and VERIFICATION_PENDING, PULL_REQUEST_OPENED only from VERIFIED, MERGED only from
+APPROVED. Kyberlift itself never performs the APPROVED -> MERGED step.

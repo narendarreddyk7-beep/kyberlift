@@ -1,0 +1,45 @@
+{
+  "recipe_id": "go-toolchain-pq-readiness",
+  "version": "1.0.0",
+  "name": "Go toolchain migration readiness",
+  "description": "A module relies on Go's default TLS key exchange groups but its go.mod declares a go version below 1.24. Default GODEBUG behaviour follows the go line, so the X25519MLKEM768 hybrid stays off even with a newer toolchain. The recipe proposes raising the go line to 1.24.",
+  "supported_languages": ["go"],
+  "supported_library_versions": {"go.mod go line": "< 1.24 (to be raised to 1.24)", "library": "crypto/tls (standard library)"},
+  "applies_to_rules": ["go-tls-default-groups"],
+  "preconditions": [
+    {"id": "default-groups-classical-by-go-line", "description": "The finding is a TLS configuration using default groups, rated quantum-vulnerable because the go.mod go line is below 1.24."},
+    {"id": "go-mod-found", "description": "A go.mod with a go directive was found for the file."},
+    {"id": "tls13-allowed", "description": "The configuration does not cap MaxVersion below TLS 1.3."},
+    {"id": "hybrid-not-disabled", "description": "The module does not disable the hybrid group with tlsmlkem=0."},
+    {"id": "no-conflicting-toolchain-line", "description": "go.mod has no toolchain line older than go1.24."}
+  ],
+  "transformation": {
+    "kind": "go-mod-raise-go-line",
+    "summary": "Change the go directive in go.mod to 1.24. No Go source file is modified."
+  },
+  "expected_security_property": "Built with Go 1.24 or newer, TLS configurations that use default groups offer the X25519MLKEM768 hybrid key exchange. Whether it is negotiated depends on the peer.",
+  "compatibility_requirements": [
+    "Every build environment (CI, container base images, developer machines, deployment pipelines) must provide Go 1.24 or newer. Kyberlift does not modify those environments.",
+    "Raising the go line changes every default that is tied to it, not only TLS: language semantics (for example per-iteration loop variables when coming from below 1.22) and all GODEBUG defaults introduced up to 1.24. Read the Go release notes for each skipped release.",
+    "Modules that import this module must themselves use go 1.24 or newer.",
+    "Larger ClientHellos may be mishandled by some middleboxes and legacy TLS stacks."
+  ],
+  "verification_steps": [
+    "go mod tidy reports no unexpected dependency changes (or the changes are reviewed).",
+    "go build ./... and go vet ./... succeed with the new go line.",
+    "Existing tests pass.",
+    "Local handshake using the module's default configuration negotiates X25519MLKEM768."
+  ],
+  "rollback_instructions": "Restore the previous go directive in go.mod (git revert). If go mod tidy changed go.sum or requirements, revert those in the same commit.",
+  "limitations": [
+    "Does not guarantee post-quantum key exchange with any particular peer.",
+    "Does not change certificates or their signature algorithms.",
+    "go.work files and GODEBUG environment variables set at runtime are not inspected.",
+    "Dependency compatibility with the newer go line is only established by the build and test verification steps, not by this plan."
+  ],
+  "references": [
+    "https://go.dev/doc/godebug",
+    "https://pkg.go.dev/crypto/tls#Config",
+    "https://go.dev/doc/devel/release"
+  ]
+}
