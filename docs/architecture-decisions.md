@@ -70,3 +70,31 @@ ten separately installed packages) and a console script. `cmd/kyberlift` is a th
 ## ADR-009 — Labels are independent of the scanner
 Expected results are written by hand as `// want: <rule>` comments beside fixture code and
 compiled into `examples/go/expected-findings.json` by a script that never runs the scanner.
+
+## ADR-010 — CycloneDX 1.7 CBOM mapping (2026-11-11)
+Schema: `bom-1.7.schema.json` plus `cryptography-defs.schema.json`, `spdx.schema.json`,
+`jsf-0.82.schema.json` from https://github.com/CycloneDX/specification (schema/), bundled
+unmodified so validation works offline. Validation uses `jsonschema` (Draft 7, as the schema
+declares) with the four files registered by `$id`; Kyberlift additionally checks bom-ref
+uniqueness and that dependency references resolve.
+
+Mapping, using only fields that exist in the schema:
+* finding -> component `type: cryptographic-asset` with `cryptoProperties.assetType`
+  `algorithm`, `protocol` or `certificate`.
+* `algorithmProperties`: `primitive` (signature / pke / key-agree / kem / combiner / unknown),
+  `algorithmFamily` and `ellipticCurve` (enum values from cryptography-defs), `padding`,
+  `parameterSetIdentifier`, `cryptoFunctions`, `nistQuantumSecurityLevel`.
+* `nistQuantumSecurityLevel` is 0 for classical public-key algorithms (the schema defines 0 as
+  "none of the categories are met") and the FIPS 203/204 category for ML-KEM / ML-DSA parameter sets.
+* source locations -> `evidence.occurrences` (`location`, `line`, `symbol`, `additionalContext`).
+* TLS config -> `protocolProperties.type: tls`; its groups are algorithm components linked through
+  `dependencies[].dependsOn`.
+* everything Kyberlift-specific -> `properties` named `kyberlift:*`.
+
+Modelling choices that are judgement calls, not mandated by the spec:
+* Hybrid TLS groups (X25519MLKEM768 etc.) use primitive `combiner` with the security level of
+  their ML-KEM component.
+* Plain "RSA" key generation has no `algorithmFamily` (the enum only has scheme-specific RSA
+  families) and primitive `unknown`.
+* `protocolProperties.version` and `cipherSuites` are omitted because they are not determined.
+* Lifecycle phase is `pre-build` (source analysis).

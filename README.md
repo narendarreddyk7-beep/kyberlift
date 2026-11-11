@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner and CLI work. CBOM export, risk engine,
+**Status: early pre-release.** The Go scanner, CLI and CycloneDX CBOM export work. Risk engine,
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -50,7 +50,22 @@ make lint
 .venv/bin/kyberlift scan ./examples/go/classical-tls --format json --output findings.json
 ```
 
-Exit codes: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
+### CBOM
+
+```bash
+.venv/bin/kyberlift cbom ./examples/go/classical-tls --output kyberlift.cdx.json
+.venv/bin/kyberlift cbom --from-findings findings.json        # convert an earlier scan
+```
+
+Writes a CycloneDX 1.7 JSON document and validates it against the official schema (bundled in
+`packages/kyberlift/cbom/schemas/`) before writing; an invalid document is never written.
+Algorithms, TLS configurations and certificate creation become `cryptographic-asset` components
+with source locations in `evidence.occurrences`. Each TLS configuration depends on the key
+exchange groups it lists. Attributes that static analysis cannot determine (key size, curve,
+negotiated version, certificate fields) are omitted and named in `kyberlift:unresolved`
+properties. Import-only findings are not exported as assets.
+
+Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
 The JSON schema is in `docs/api/scan-result.schema.json`.
@@ -59,7 +74,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
-packages/kyberlift/     Python package: schema, scanner (runner, policy, service), cli
+packages/kyberlift/     Python package: schema, scanner (runner, policy, service), cbom, cli
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema

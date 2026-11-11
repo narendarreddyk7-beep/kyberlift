@@ -9,13 +9,16 @@ Exit codes for ``kyberlift scan``:
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 
 from kyberlift import __version__
+from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
 from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
 from kyberlift.schema import RiskLevel, ScanResult
 
@@ -130,6 +133,59 @@ def scan(
         )
     needs_attention = any(f.risk_level in ATTENTION for f in result.findings)
     raise typer.Exit(EXIT_FINDINGS if needs_attention and not exit_zero else EXIT_OK)
+
+
+@app.command()
+def cbom(
+    path: Annotated[
+        Path | None, typer.Argument(help="Directory to scan. Omit when using --from-findings.", show_default=False)
+    ] = None,
+    from_findings: Annotated[
+        Path | None, typer.Option(help="Build the CBOM from a JSON file written by 'kyberlift scan --format json'.")
+    ] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write the CBOM to this file.")] = None,
+) -> None:
+    """Export a CycloneDX 1.7 Cryptographic Bill of Materials (validated before it is written)."""
+    if (path is None) == (from_findings is None):
+        raise _fail("Provide either a directory to scan or --from-findings, not both.", EXIT_USAGE)
+    if output is not None and (output.is_dir() or not output.parent.is_dir()):
+        raise _fail(f"--output must be a file in an existing directory: {output}", EXIT_USAGE)
+    try:
+        if from_findings is not None:
+            if not from_findings.is_file():
+                raise _fail(f"Findings file not found: {from_findings}", EXIT_USAGE)
+            result = ScanResult.model_validate_json(from_findings.read_text(encoding="utf-8"))
+        else:
+            assert path is not None
+            result = scan_path(path)
+    except ValidationError as exc:
+        raise _fail(
+            f"{from_findings} is not a Kyberlift scan result ({exc.error_count()} problem(s)).", EXIT_USAGE
+        ) from exc
+    except ScanInputError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    except AnalyzerError as exc:
+        raise _fail(str(exc), EXIT_FAILURE) from exc
+    inventory = build_inventory(result)
+    bom = to_cyclonedx(inventory)
+    errors = validation_errors(bom)
+    if errors:
+        raise _fail(
+            "Generated CBOM failed CycloneDX 1.7 validation; nothing was written.\n" + "\n".join(errors), EXIT_FAILURE
+        )
+    rendered = json.dumps(bom, indent=2) + "\n"
+    if output is None:
+        typer.echo(rendered, nl=False)
+    else:
+        try:
+            output.write_text(rendered, encoding="utf-8")
+        except OSError as exc:
+            raise _fail(f"Could not write {output}: {exc.strerror}", EXIT_FAILURE) from exc
+        typer.echo(
+            f"Wrote CycloneDX 1.7 CBOM with {len(inventory.assets)} cryptographic asset(s) to {output} "
+            f"(schema validation passed; {inventory.excluded_import_only} import-only finding(s) excluded)",
+            err=True,
+        )
 
 
 @app.command()

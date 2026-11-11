@@ -7,7 +7,7 @@ name = "kyberlift"
 version = "0.1.0"
 description = "Post-quantum cryptography discovery and migration assistant (pre-release, not certified)."
 requires-python = ">=3.12"
-dependencies = ["typer>=0.12", "pydantic>=2.7"]
+dependencies = ["typer>=0.12", "pydantic>=2.7", "jsonschema>=4.21", "referencing>=0.35"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
@@ -17,6 +17,9 @@ kyberlift = "kyberlift.cli.main:app"
 
 [tool.setuptools.packages.find]
 where = ["packages"]
+
+[tool.setuptools.package-data]
+"kyberlift.cbom" = ["schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -36,3 +39,7 @@ ignore = ["S101", "B008"]
 python_version = "3.12"
 strict = true
 files = ["packages/kyberlift"]
+
+[[tool.mypy.overrides]]
+module = ["jsonschema.*"]
+ignore_missing_imports = true
