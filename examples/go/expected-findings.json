@@ -1,0 +1,289 @@
+{
+  "description": "Human-labelled expected scanner results, derived from '// want:' markers. Regenerate with scripts/build_expected_labels.py.",
+  "fixtures": {
+    "aliased-imports": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 7,
+          "rule_id": "go-import-only"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 27,
+          "rule_id": "go-rsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 28,
+          "rule_id": "go-rsa-sign"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 29,
+          "rule_id": "go-ecdsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 29,
+          "rule_id": "go-elliptic-curve"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 30,
+          "rule_id": "go-ecdsa-sign"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 31,
+          "rule_id": "go-tls-explicit-classical-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "classical-ecdh": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 12,
+          "rule_id": "go-ecdh-curve"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 21,
+          "rule_id": "go-ecdh-agree"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 22,
+          "rule_id": "go-ecdh-agree"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "classical-ecdsa-signature": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 13,
+          "rule_id": "go-ecdsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 13,
+          "rule_id": "go-elliptic-curve"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 18,
+          "rule_id": "go-ecdsa-sign"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 22,
+          "rule_id": "go-ecdsa-sign"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "classical-rsa-signature": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 13,
+          "rule_id": "go-rsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 18,
+          "rule_id": "go-rsa-sign"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 22,
+          "rule_id": "go-rsa-sign"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "classical-tls": {
+      "findings": [
+        {
+          "file_path": "client.go",
+          "start_line": 7,
+          "rule_id": "go-tls-default-groups"
+        },
+        {
+          "file_path": "client.go",
+          "start_line": 8,
+          "rule_id": "go-tls-explicit-classical-groups"
+        },
+        {
+          "file_path": "server.go",
+          "start_line": 12,
+          "rule_id": "go-tls-explicit-classical-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "comments-and-strings": {
+      "findings": [],
+      "parse_error_files": []
+    },
+    "empty-repo": {
+      "findings": [],
+      "parse_error_files": []
+    },
+    "hybrid-pq-tls": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 9,
+          "rule_id": "go-tls-explicit-pq-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "import-only": {
+      "findings": [
+        {
+          "file_path": "types.go",
+          "start_line": 4,
+          "rule_id": "go-import-only"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "invalid-source": {
+      "findings": [
+        {
+          "file_path": "broken.go",
+          "start_line": 11,
+          "rule_id": "go-rsa-sign"
+        }
+      ],
+      "parse_error_files": [
+        "broken.go",
+        "empty.go"
+      ]
+    },
+    "legacy-toolchain-tls": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 7,
+          "rule_id": "go-tls-default-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "mlkem-usage": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 11,
+          "rule_id": "go-mlkem"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 15,
+          "rule_id": "go-mlkem"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 19,
+          "rule_id": "go-mlkem-method"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 20,
+          "rule_id": "go-mlkem-method"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "non-crypto-names": {
+      "findings": [],
+      "parse_error_files": []
+    },
+    "rsa-encryption": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 12,
+          "rule_id": "go-rsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 16,
+          "rule_id": "go-rsa-encrypt"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 20,
+          "rule_id": "go-rsa-encrypt"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "symmetric-only": {
+      "findings": [],
+      "parse_error_files": []
+    },
+    "tls-defaults": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 7,
+          "rule_id": "go-tls-default-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "tls-dynamic-groups": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 17,
+          "rule_id": "go-tls-unresolved-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "tls-max-version-12": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 7,
+          "rule_id": "go-tls-default-groups"
+        }
+      ],
+      "parse_error_files": []
+    },
+    "x509-certificate": {
+      "findings": [
+        {
+          "file_path": "main.go",
+          "start_line": 16,
+          "rule_id": "go-ecdsa-keygen"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 16,
+          "rule_id": "go-elliptic-curve"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 25,
+          "rule_id": "go-x509-sigalg"
+        },
+        {
+          "file_path": "main.go",
+          "start_line": 27,
+          "rule_id": "go-x509-create"
+        }
+      ],
+      "parse_error_files": []
+    }
+  }
+}

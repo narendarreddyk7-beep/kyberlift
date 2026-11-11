@@ -1,0 +1,543 @@
+{
+  "$defs": {
+    "AnalyzerInfo": {
+      "properties": {
+        "language": {
+          "title": "Language",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "runtime": {
+          "title": "Runtime",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "name",
+        "version",
+        "runtime"
+      ],
+      "title": "AnalyzerInfo",
+      "type": "object"
+    },
+    "Confidence": {
+      "enum": [
+        "HIGH",
+        "MEDIUM",
+        "LOW"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "CryptographicPurpose": {
+      "enum": [
+        "KEY_ESTABLISHMENT",
+        "KEY_ENCAPSULATION",
+        "DIGITAL_SIGNATURE",
+        "PUBLIC_KEY_ENCRYPTION",
+        "KEY_GENERATION",
+        "CERTIFICATE_USAGE",
+        "TLS_CONFIGURATION",
+        "POST_QUANTUM_USAGE",
+        "UNKNOWN"
+      ],
+      "title": "CryptographicPurpose",
+      "type": "string"
+    },
+    "DebugDirective": {
+      "properties": {
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "setting": {
+          "title": "Setting",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path",
+        "line",
+        "setting"
+      ],
+      "title": "DebugDirective",
+      "type": "object"
+    },
+    "DetectionKind": {
+      "enum": [
+        "CONFIRMED_CALL",
+        "API_REFERENCE",
+        "CONFIGURATION",
+        "HEURISTIC_METHOD_CALL",
+        "IMPORT_ONLY"
+      ],
+      "title": "DetectionKind",
+      "type": "string"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "finding_id": {
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "fingerprint": {
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "repository_id": {
+          "title": "Repository Id",
+          "type": "string"
+        },
+        "scan_id": {
+          "title": "Scan Id",
+          "type": "string"
+        },
+        "language": {
+          "title": "Language",
+          "type": "string"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "start_line": {
+          "title": "Start Line",
+          "type": "integer"
+        },
+        "end_line": {
+          "title": "End Line",
+          "type": "integer"
+        },
+        "algorithm": {
+          "title": "Algorithm",
+          "type": "string"
+        },
+        "cryptographic_purpose": {
+          "$ref": "#/$defs/CryptographicPurpose"
+        },
+        "library": {
+          "title": "Library",
+          "type": "string"
+        },
+        "source_evidence": {
+          "$ref": "#/$defs/SourceEvidence"
+        },
+        "quantum_relevance": {
+          "$ref": "#/$defs/QuantumRelevance"
+        },
+        "risk_level": {
+          "$ref": "#/$defs/RiskLevel"
+        },
+        "risk_rationale": {
+          "title": "Risk Rationale",
+          "type": "string"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "recommended_next_step": {
+          "title": "Recommended Next Step",
+          "type": "string"
+        },
+        "migration_status": {
+          "$ref": "#/$defs/MigrationStatus"
+        }
+      },
+      "required": [
+        "finding_id",
+        "fingerprint",
+        "repository_id",
+        "scan_id",
+        "language",
+        "file_path",
+        "start_line",
+        "end_line",
+        "algorithm",
+        "cryptographic_purpose",
+        "library",
+        "source_evidence",
+        "quantum_relevance",
+        "risk_level",
+        "risk_rationale",
+        "confidence",
+        "explanation",
+        "recommended_next_step",
+        "migration_status"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "MigrationStatus": {
+      "enum": [
+        "DISCOVERED",
+        "CLASSIFIED",
+        "NEEDS_CONTEXT",
+        "READY_FOR_REVIEW",
+        "PATCH_PREPARED",
+        "VERIFICATION_PENDING",
+        "VERIFIED",
+        "VERIFICATION_FAILED",
+        "PULL_REQUEST_OPENED",
+        "APPROVED",
+        "MERGED",
+        "BLOCKED",
+        "NOT_APPLICABLE"
+      ],
+      "title": "MigrationStatus",
+      "type": "string"
+    },
+    "ModuleInfo": {
+      "properties": {
+        "go_mod_path": {
+          "title": "Go Mod Path",
+          "type": "string"
+        },
+        "dir": {
+          "title": "Dir",
+          "type": "string"
+        },
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "go_version": {
+          "title": "Go Version",
+          "type": "string"
+        },
+        "toolchain": {
+          "title": "Toolchain",
+          "type": "string"
+        },
+        "godebug": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Godebug",
+          "type": "array"
+        }
+      },
+      "required": [
+        "go_mod_path",
+        "dir",
+        "module",
+        "go_version",
+        "toolchain",
+        "godebug"
+      ],
+      "title": "ModuleInfo",
+      "type": "object"
+    },
+    "ParseErrorRecord": {
+      "properties": {
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path",
+        "message"
+      ],
+      "title": "ParseErrorRecord",
+      "type": "object"
+    },
+    "QuantumRelevance": {
+      "enum": [
+        "QUANTUM_VULNERABLE",
+        "HYBRID_POST_QUANTUM",
+        "POST_QUANTUM",
+        "CONTEXT_DEPENDENT",
+        "NOT_DETERMINED"
+      ],
+      "title": "QuantumRelevance",
+      "type": "string"
+    },
+    "RiskLevel": {
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "INFORMATIONAL",
+        "UNKNOWN"
+      ],
+      "title": "RiskLevel",
+      "type": "string"
+    },
+    "ScanStats": {
+      "properties": {
+        "files_scanned": {
+          "title": "Files Scanned",
+          "type": "integer"
+        },
+        "files_skipped": {
+          "title": "Files Skipped",
+          "type": "integer"
+        },
+        "dirs_skipped": {
+          "title": "Dirs Skipped",
+          "type": "integer"
+        },
+        "parse_errors": {
+          "title": "Parse Errors",
+          "type": "integer"
+        },
+        "findings_total": {
+          "title": "Findings Total",
+          "type": "integer"
+        },
+        "findings_by_risk": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Findings By Risk",
+          "type": "object"
+        },
+        "findings_by_purpose": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Findings By Purpose",
+          "type": "object"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "files_scanned",
+        "files_skipped",
+        "dirs_skipped",
+        "parse_errors",
+        "findings_total",
+        "findings_by_risk",
+        "findings_by_purpose",
+        "truncated"
+      ],
+      "title": "ScanStats",
+      "type": "object"
+    },
+    "SkippedPath": {
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "title": "SkippedPath",
+      "type": "object"
+    },
+    "SourceEvidence": {
+      "additionalProperties": false,
+      "description": "What the analyzer actually observed, kept apart from what it assumed.",
+      "properties": {
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "detection_kind": {
+          "$ref": "#/$defs/DetectionKind"
+        },
+        "evidence_type": {
+          "title": "Evidence Type",
+          "type": "string"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operation"
+        },
+        "snippet": {
+          "title": "Snippet",
+          "type": "string"
+        },
+        "start_column": {
+          "title": "Start Column",
+          "type": "integer"
+        },
+        "in_test_file": {
+          "default": false,
+          "title": "In Test File",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "assumptions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule_id",
+        "detection_kind",
+        "evidence_type",
+        "symbol",
+        "snippet",
+        "start_column"
+      ],
+      "title": "SourceEvidence",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "tool": {
+      "default": "kyberlift",
+      "title": "Tool",
+      "type": "string"
+    },
+    "tool_version": {
+      "title": "Tool Version",
+      "type": "string"
+    },
+    "scan_id": {
+      "title": "Scan Id",
+      "type": "string"
+    },
+    "repository_id": {
+      "title": "Repository Id",
+      "type": "string"
+    },
+    "root": {
+      "title": "Root",
+      "type": "string"
+    },
+    "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "completed_at": {
+      "format": "date-time",
+      "title": "Completed At",
+      "type": "string"
+    },
+    "analyzers": {
+      "items": {
+        "$ref": "#/$defs/AnalyzerInfo"
+      },
+      "title": "Analyzers",
+      "type": "array"
+    },
+    "modules": {
+      "items": {
+        "$ref": "#/$defs/ModuleInfo"
+      },
+      "title": "Modules",
+      "type": "array"
+    },
+    "debug_directives": {
+      "items": {
+        "$ref": "#/$defs/DebugDirective"
+      },
+      "title": "Debug Directives",
+      "type": "array"
+    },
+    "stats": {
+      "$ref": "#/$defs/ScanStats"
+    },
+    "skipped_files": {
+      "items": {
+        "$ref": "#/$defs/SkippedPath"
+      },
+      "title": "Skipped Files",
+      "type": "array"
+    },
+    "skipped_dirs": {
+      "items": {
+        "$ref": "#/$defs/SkippedPath"
+      },
+      "title": "Skipped Dirs",
+      "type": "array"
+    },
+    "parse_errors": {
+      "items": {
+        "$ref": "#/$defs/ParseErrorRecord"
+      },
+      "title": "Parse Errors",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "coverage_notice": {
+      "default": "Kyberlift reports only the cryptographic patterns its rules recognise in the files it could parse. It does not prove the absence of other cryptographic usage (dependencies, generated code, reflection, configuration files, runtime negotiation and unsupported APIs are not covered).",
+      "title": "Coverage Notice",
+      "type": "string"
+    }
+  },
+  "required": [
+    "tool_version",
+    "scan_id",
+    "repository_id",
+    "root",
+    "started_at",
+    "completed_at",
+    "analyzers",
+    "modules",
+    "debug_directives",
+    "stats",
+    "skipped_files",
+    "skipped_dirs",
+    "parse_errors",
+    "findings"
+  ],
+  "title": "ScanResult",
+  "type": "object"
+}

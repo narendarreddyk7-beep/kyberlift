@@ -1,0 +1,72 @@
+# Architecture decisions
+
+Each entry records the decision, why, and the source it was checked against.
+"Verified" means checked in this repository's development sessions on the date shown.
+
+## ADR-001 — Go analyzer uses `go/parser` only (2026-11-11)
+The analyzer is a standalone Go program using only the standard library. It parses
+source text and never builds, type-checks, downloads or executes scanned code, so it
+is safe to run on untrusted repositories and works on code that does not compile.
+Trade-off: no type information. Package-qualified calls are resolved through each
+file's import table (aliases and local shadowing handled); method calls on values
+(`priv.ECDH(pub)`) can only be matched heuristically and are marked
+`HEURISTIC_METHOD_CALL` with MEDIUM confidence. A `go/types` pass is a later option.
+
+## ADR-002 — Analyzers emit facts, Python applies policy
+Language analyzers output raw findings (rule, location, symbol, evidence, assumptions).
+`kyberlift.scanner.policy` adds quantum relevance, baseline risk and next steps, and
+`kyberlift.schema` is the single shared model. New languages only need a new analyzer.
+
+## ADR-003 — Post-quantum standards referenced
+* FIPS 203, ML-KEM (final, 2024-08-13): key encapsulation; parameter sets ML-KEM-512/768/1024.
+  https://csrc.nist.gov/pubs/fips/203/final
+* FIPS 204, ML-DSA (final, 2024-08-13): digital signatures. https://csrc.nist.gov/pubs/fips/204/final
+* FIPS 205, SLH-DSA (final, 2024-08-13): stateless hash-based signatures. https://csrc.nist.gov/pubs/fips/205/final
+
+Consequence: KEMs are only ever suggested for key establishment / encryption findings and
+signature schemes only for signature findings (enforced by tests in `tests/unit/test_policy.py`).
+
+## ADR-004 — Go TLS facts the TLS rules depend on
+Source: https://pkg.go.dev/crypto/tls (page showed go1.27.4) and https://go.dev/doc/godebug.
+* `Config.CurvePreferences`: an empty list means the default; order is ignored.
+* From Go 1.24 the default includes the `X25519MLKEM768` hybrid; from Go 1.26 also
+  `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`.
+* Setting `CurvePreferences` explicitly, or `GODEBUG=tlsmlkem=0` (and `tlssecpmlkem=0` from 1.26),
+  disables the default hybrids.
+* Default GODEBUG values follow the main module's `go.mod` `go` line; `godebug` lines in go.mod and
+  `//go:debug` directives override them.
+
+**Verified locally** with Go 1.24.7: the same default client/server handshake negotiated
+`X25519` with `go 1.22` in go.mod and `X25519MLKEM768` with `go 1.24`. This is why a default
+TLS config is rated HIGH under a pre-1.24 go line and LOW from 1.24.
+
+Open item for Phase 6: `tls.ConnectionState.CurveID` is not available in Go 1.24 (the experiment
+read an internal field by reflection). Handshake verification should use a toolchain that exposes
+the negotiated group publicly; confirm the exact release before building the verifier.
+
+## ADR-005 — Post-quantum libraries recognised
+* `crypto/mlkem` (standard library; `GenerateKey768/1024`, `NewEncapsulationKey768/1024`,
+  `NewDecapsulationKey768/1024`). https://pkg.go.dev/crypto/mlkem
+* The reviewed standard-library docs list no public ML-DSA or SLH-DSA package.
+* Cloudflare CIRCL (BSD-3-Clause): `kem/mlkem/mlkem{512,768,1024}`, `sign/mldsa/mldsa{44,65,87}`.
+* Not shipped: a CIRCL SLH-DSA rule. The package path could not be confirmed in this
+  environment (Go module proxy unreachable), so it is omitted rather than guessed.
+
+## ADR-006 — Baseline risk levels
+Documented in `packages/kyberlift/scanner/policy.py`. Key establishment and public-key encryption
+are HIGH (harvest-now-decrypt-later), signatures MEDIUM, undetermined purpose or configuration
+UNKNOWN, post-quantum and import-only INFORMATIONAL. Nothing is rated CRITICAL without context
+(data sensitivity, exposure), which arrives with the Phase 3 risk engine.
+
+## ADR-007 — Stable finding fingerprints
+`sha256(rule | relative path | symbol | whitespace-normalised evidence | occurrence index)`.
+Independent of line numbers and scan id, so findings deduplicate across scans and survive
+unrelated edits above them. Moving or editing the statement itself yields a new id.
+
+## ADR-008 — Packaging
+One Python distribution, `kyberlift`, with sub-packages under `packages/kyberlift/` (instead of
+ten separately installed packages) and a console script. `cmd/kyberlift` is a thin launcher.
+
+## ADR-009 — Labels are independent of the scanner
+Expected results are written by hand as `// want: <rule>` comments beside fixture code and
+compiled into `examples/go/expected-findings.json` by a script that never runs the scanner.
