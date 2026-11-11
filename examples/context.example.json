@@ -1,0 +1,5 @@
+{
+  "data_sensitivity": "confidential",
+  "exposure": "internet",
+  "long_lived_signatures": false
+}

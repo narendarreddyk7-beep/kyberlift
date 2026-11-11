@@ -19,6 +19,16 @@ from pydantic import ValidationError
 
 from kyberlift import __version__
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
+from kyberlift.crypto_graph import build_graph
+from kyberlift.risk_engine import (
+    ContextError,
+    DataSensitivity,
+    Exposure,
+    RiskContext,
+    build_report,
+    load_context,
+    render_markdown,
+)
 from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
 from kyberlift.schema import RiskLevel, ScanResult
 
@@ -186,6 +196,89 @@ def cbom(
             f"(schema validation passed; {inventory.excluded_import_only} import-only finding(s) excluded)",
             err=True,
         )
+
+
+def _load_result(path: Path | None, from_findings: Path | None) -> ScanResult:
+    if (path is None) == (from_findings is None):
+        raise _fail("Provide either a directory to scan or --from-findings, not both.", EXIT_USAGE)
+    try:
+        if from_findings is not None:
+            if not from_findings.is_file():
+                raise _fail(f"Findings file not found: {from_findings}", EXIT_USAGE)
+            return ScanResult.model_validate_json(from_findings.read_text(encoding="utf-8"))
+        assert path is not None
+        return scan_path(path)
+    except ValidationError as exc:
+        raise _fail(
+            f"{from_findings} is not a Kyberlift scan result ({exc.error_count()} problem(s)).", EXIT_USAGE
+        ) from exc
+    except ScanInputError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    except AnalyzerError as exc:
+        raise _fail(str(exc), EXIT_FAILURE) from exc
+
+
+def _emit(rendered: str, output: Path | None, what: str) -> None:
+    if output is None:
+        typer.echo(rendered, nl=False)
+        return
+    if output.is_dir() or not output.parent.is_dir():
+        raise _fail(f"--output must be a file in an existing directory: {output}", EXIT_USAGE)
+    try:
+        output.write_text(rendered, encoding="utf-8")
+    except OSError as exc:
+        raise _fail(f"Could not write {output}: {exc.strerror}", EXIT_FAILURE) from exc
+    typer.echo(f"Wrote {what} to {output}", err=True)
+
+
+class ReportFormat(StrEnum):
+    markdown = "markdown"
+    json = "json"
+
+
+@app.command()
+def report(
+    path: Annotated[Path | None, typer.Argument(help="Directory to scan. Omit when using --from-findings.")] = None,
+    from_findings: Annotated[Path | None, typer.Option(help="Use a JSON file written by 'kyberlift scan'.")] = None,
+    context: Annotated[
+        Path | None, typer.Option(help="JSON file with data_sensitivity, exposure, long_lived_signatures.")
+    ] = None,
+    data_sensitivity: Annotated[DataSensitivity | None, typer.Option(help="Overrides the context file.")] = None,
+    exposure: Annotated[Exposure | None, typer.Option(help="Overrides the context file.")] = None,
+    long_lived_signatures: Annotated[
+        bool | None,
+        typer.Option("--long-lived-signatures/--short-lived-signatures", help="Overrides the context file."),
+    ] = None,
+    output_format: Annotated[ReportFormat, typer.Option("--format", "-f")] = ReportFormat.markdown,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write the report to this file.")] = None,
+) -> None:
+    """Risk assessment and migration report. Levels are baselines until you provide context."""
+    try:
+        ctx = load_context(context) if context is not None else RiskContext()
+    except ContextError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    updates: dict[str, object] = {}
+    if data_sensitivity is not None:
+        updates["data_sensitivity"] = data_sensitivity
+    if exposure is not None:
+        updates["exposure"] = exposure
+    if long_lived_signatures is not None:
+        updates["long_lived_signatures"] = long_lived_signatures
+    ctx = ctx.model_copy(update=updates)
+    rep = build_report(_load_result(path, from_findings), ctx)
+    rendered = rep.model_dump_json(indent=2) + "\n" if output_format is ReportFormat.json else render_markdown(rep)
+    _emit(rendered, output, f"migration report ({rep.total_findings} finding(s))")
+
+
+@app.command()
+def graph(
+    path: Annotated[Path | None, typer.Argument(help="Directory to scan. Omit when using --from-findings.")] = None,
+    from_findings: Annotated[Path | None, typer.Option(help="Use a JSON file written by 'kyberlift scan'.")] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write the graph JSON to this file.")] = None,
+) -> None:
+    """Export the crypto usage graph (repository, files, operations, algorithms, libraries) as JSON."""
+    g = build_graph(_load_result(path, from_findings))
+    _emit(g.model_dump_json(indent=2) + "\n", output, f"usage graph ({len(g.nodes)} nodes, {len(g.edges)} edges)")
 
 
 @app.command()

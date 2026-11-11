@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI and CycloneDX CBOM export work. Risk engine,
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report and usage graph work. Migration planning,
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -65,6 +65,21 @@ exchange groups it lists. Attributes that static analysis cannot determine (key 
 negotiated version, certificate fields) are omitted and named in `kyberlift:unresolved`
 properties. Import-only findings are not exported as assets.
 
+### Risk report and usage graph
+
+```bash
+.venv/bin/kyberlift report ./examples/go/classical-tls
+.venv/bin/kyberlift report ./examples/go/classical-tls --data-sensitivity long_lived_secret --exposure internet
+.venv/bin/kyberlift report ./examples/go --context examples/context.example.json --format json -o report.json
+.venv/bin/kyberlift graph  ./examples/go/classical-ecdh -o graph.json
+```
+
+`report` applies the deterministic risk model in `docs/security/risk-model.md`. Without context
+the levels are baselines and the report says which facts are missing. No finding becomes CRITICAL
+unless you state that the data is a long-lived secret on an internet-exposed path; signatures are
+never CRITICAL; undetermined usage stays UNKNOWN. `graph` exports repository, file, operation,
+algorithm and library nodes with CONFIRMED or INFERRED edges. Peers are not modelled.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -74,7 +89,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
-packages/kyberlift/     Python package: schema, scanner (runner, policy, service), cbom, cli
+packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, cli
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema
