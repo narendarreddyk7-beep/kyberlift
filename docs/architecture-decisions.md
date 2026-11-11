@@ -117,3 +117,40 @@ UNKNOWN -> NEEDS_CONTEXT, otherwise READY_FOR_REVIEW.
 `migration_planner/states.py` lists every allowed transition. Verified is reachable only through
 PATCH_PREPARED and VERIFICATION_PENDING, PULL_REQUEST_OPENED only from VERIFIED, MERGED only from
 APPROVED. Kyberlift itself never performs the APPROVED -> MERGED step.
+
+## ADR-013 — Toolchain recipe writes `go 1.24.0`, not `go 1.24` (2026-11-11)
+Go 1.21 introduced toolchain switching. When the `go` line is a two-part language version and
+the local toolchain is older, early 1.21/1.22 toolchains try to download a toolchain literally
+named `go1.24`, which does not exist ("toolchain not available"); this was fixed in 1.21.11 and
+1.22.4. A three-part `go 1.24.0` avoids it on every toolchain and means the same language version.
+Sources: https://golang.org/issue/65568, https://go.googlesource.com/website/+show/HEAD/_content/doc/toolchain.md
+(toolchain names: `go1.21.0`, `go1.22.0`; `go1.21` and `go1.22` are not).
+
+## ADR-014 — Patch engine (Phase 5)
+* The Go rewrite is a single text insertion located with go/ast, done by the same analyzer
+  binary (`kyberlift-go-analyzer rewrite-tls-groups`) so the edit and the scanner agree on
+  positions. The binary returns text; Python writes it into the isolated workspace only.
+* A gofmt-formatted file is reformatted after the insertion and the result is accepted only if
+  it differs from the bare insertion in whitespace alone. An unformatted file is never reformatted.
+* The engine refuses: keyed list elements, non-literal lists, fixed-size arrays, numeric group ids,
+  `_test.go` files, files that do not parse, credential-like file names, symlinks, paths that
+  leave the workspace, and any file not listed in the plan.
+* Approval is a plan id. The plan id is a hash over the repository id and every planned item's
+  finding, recipe version and state, so any change to the source that affects the plan voids it.
+* `git` is used only to verify that the diff and rollback apply, in a private directory with
+  global/system git configuration disabled. HEAD is read from `.git` files directly, because
+  running git inside an untrusted repository can execute commands from its configuration.
+* Generated tests use loopback TCP, not `net.Pipe`: after a TLS 1.3 HelloRetryRequest both sides
+  may write simultaneously, which deadlocks an unbuffered pipe (observed: 20 s timeout on the
+  client-side fallback case).
+* Generated tests infer the negotiated group without private API (works on Go 1.24): the test
+  peer supports exactly one group, so a successful TLS 1.3 handshake proves that group was used.
+
+## ADR-015 — Intra-file tracking of tls.Config values (scanner 0.2.0, schema 1.1)
+A `cfg.CurvePreferences = ...` or `cfg.MaxVersion = ...` assignment is linked to the `tls.Config`
+literal `cfg` was bound to, when `cfg` is bound exactly once in the file (parser-resolved
+identifiers only). A literal whose groups are *always* replaced by a later statement in the same
+block is no longer reported; a conditional replacement keeps both findings and rates the literal
+UNKNOWN. A configuration received as a parameter is `declared-type`: its MaxVersion is unknown,
+so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated when they are
+`tls.VersionXXX` constants or integer literals; anything else makes the TLS-1.3 precondition UNKNOWN.

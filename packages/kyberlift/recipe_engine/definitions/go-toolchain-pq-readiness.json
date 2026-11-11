@@ -1,21 +1,43 @@
 {
   "recipe_id": "go-toolchain-pq-readiness",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Go toolchain migration readiness",
-  "description": "A module relies on Go's default TLS key exchange groups but its go.mod declares a go version below 1.24. Default GODEBUG behaviour follows the go line, so the X25519MLKEM768 hybrid stays off even with a newer toolchain. The recipe proposes raising the go line to 1.24.",
-  "supported_languages": ["go"],
-  "supported_library_versions": {"go.mod go line": "< 1.24 (to be raised to 1.24)", "library": "crypto/tls (standard library)"},
-  "applies_to_rules": ["go-tls-default-groups"],
+  "description": "A module relies on Go's default TLS key exchange groups but its go.mod declares a go version below 1.24. Default GODEBUG behaviour follows the go line, so the X25519MLKEM768 hybrid stays off even with a newer toolchain. The recipe proposes raising the go line to 1.24.0.",
+  "supported_languages": [
+    "go"
+  ],
+  "supported_library_versions": {
+    "go.mod go line": "< 1.24 (to be raised to 1.24)",
+    "library": "crypto/tls (standard library)"
+  },
+  "applies_to_rules": [
+    "go-tls-default-groups"
+  ],
   "preconditions": [
-    {"id": "default-groups-classical-by-go-line", "description": "The finding is a TLS configuration using default groups, rated quantum-vulnerable because the go.mod go line is below 1.24."},
-    {"id": "go-mod-found", "description": "A go.mod with a go directive was found for the file."},
-    {"id": "tls13-allowed", "description": "The configuration does not cap MaxVersion below TLS 1.3."},
-    {"id": "hybrid-not-disabled", "description": "The module does not disable the hybrid group with tlsmlkem=0."},
-    {"id": "no-conflicting-toolchain-line", "description": "go.mod has no toolchain line older than go1.24."}
+    {
+      "id": "default-groups-classical-by-go-line",
+      "description": "The finding is a TLS configuration using default groups, rated quantum-vulnerable because the go.mod go line is below 1.24."
+    },
+    {
+      "id": "go-mod-found",
+      "description": "A go.mod with a go directive was found for the file."
+    },
+    {
+      "id": "tls13-allowed",
+      "description": "The configuration does not cap MaxVersion below TLS 1.3."
+    },
+    {
+      "id": "hybrid-not-disabled",
+      "description": "The module does not disable the hybrid group with tlsmlkem=0."
+    },
+    {
+      "id": "no-conflicting-toolchain-line",
+      "description": "go.mod has no toolchain line older than go1.24."
+    }
   ],
   "transformation": {
     "kind": "go-mod-raise-go-line",
-    "summary": "Change the go directive in go.mod to 1.24. No Go source file is modified."
+    "summary": "Change the go directive in go.mod to 1.24.0 (three-part form, so Go 1.21-1.22 toolchains do not try to download a toolchain named go1.24). No Go source file is modified."
   },
   "expected_security_property": "Built with Go 1.24 or newer, TLS configurations that use default groups offer the X25519MLKEM768 hybrid key exchange. Whether it is negotiated depends on the peer.",
   "compatibility_requirements": [

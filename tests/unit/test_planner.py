@@ -94,16 +94,41 @@ def test_recipes_define_every_required_field_and_have_checkers():
 
 def test_classical_tls_plan():
     p = plan_for(EXAMPLES / "classical-tls")
-    assert [(i.file_path, i.recipe_id, i.state) for i in p.items] == [
-        ("client.go", "go-tls-pq-readiness", M.NEEDS_CONTEXT),  # assignment: MaxVersion of receiver unresolved
-        ("server.go", "go-tls-pq-readiness", M.READY_FOR_REVIEW),
+    assert [(i.file_path, i.start_line, i.recipe_id, i.state) for i in p.items] == [
+        ("client.go", 8, "go-tls-pq-readiness", M.READY_FOR_REVIEW),  # assignment resolved to its literal on line 7
+        ("server.go", 12, "go-tls-pq-readiness", M.READY_FOR_REVIEW),
     ]
-    server = p.items[1]
-    assert all(r.status is CheckStatus.SATISFIED for r in server.preconditions) and server.blocking_reasons == []
-    assert server.affected_files == ["server.go"] and server.tests_required and server.rollback
-    assert p.items[0].blocking_reasons[0].startswith("tls13-allowed")
-    assert p.not_requiring_migration == 1 and p.expert_review == []
+    for item in p.items:
+        assert all(r.status is CheckStatus.SATISFIED for r in item.preconditions) and item.blocking_reasons == []
+        assert item.affected_files == [item.file_path] and item.tests_required and item.rollback
+    client_tls13 = next(r for r in p.items[0].preconditions if r.id == "tls13-allowed")
+    assert (
+        "literal at line 7" in client_tls13.detail and "aliases or other files are not tracked" in client_tls13.detail
+    )
+    assert p.not_requiring_migration == 0 and p.expert_review == []
     assert p.approvals.patch_generation_approved is False and p.approvals.patch_application_approved is False
+
+
+def test_groups_assigned_after_the_literal():
+    p = plan_for(EXAMPLES / "tls-conditional-groups")
+    states = {i.start_line: (i.state, [b.split(":")[0] for b in i.blocking_reasons]) for i in p.items}
+    assert states == {
+        11: (M.READY_FOR_REVIEW, []),  # conditional assignment, receiver literal known
+        19: (M.NEEDS_CONTEXT, ["tls13-allowed"]),  # configuration passed in as a parameter
+        25: (M.BLOCKED, ["tls13-allowed"]),  # MaxVersion assigned to TLS 1.2 after the literal
+    }
+    (literal,) = p.expert_review  # its default groups apply only on some paths
+    assert (literal.start_line, literal.state, literal.risk_level.value) == (9, M.NEEDS_CONTEXT, "UNKNOWN")
+
+
+def test_unevaluated_max_version_is_needs_context(tmp_path):
+    body = "var C = &tls.Config{MaxVersion: limit(), CurvePreferences: []tls.CurveID{tls.CurveP256}}\n"
+    (item,) = plan_for(write_module(tmp_path, "1.24", body + "\nfunc limit() uint16 { return 0 }\n")).items
+    assert item.state is M.NEEDS_CONTEXT and item.blocking_reasons[0].startswith("tls13-allowed")
+    (tmp_path / "d").mkdir()
+    defaults = "var C = &tls.Config{MaxVersion: limit()}\n\nfunc limit() uint16 { return 0 }\n"
+    p = plan_for(write_module(tmp_path / "d", "1.24", defaults))
+    assert p.items == [] and [e.risk_level.value for e in p.expert_review] == ["UNKNOWN"]
 
 
 def test_toolchain_recipe_plan():

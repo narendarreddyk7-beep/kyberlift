@@ -111,7 +111,8 @@ def test_planned_recipes_are_matched_to_the_right_findings():
     assert recipe("legacy-toolchain-tls") == ["go-toolchain-pq-readiness"]
     assert recipe("tls-max-version-12") == [None]
     assert recipe("classical-ecdh") == [None, None, None]
-    assert sorted(map(str, recipe("classical-tls"))) == ["None", "go-tls-pq-readiness", "go-tls-pq-readiness"]
+    assert recipe("classical-tls") == ["go-tls-pq-readiness", "go-tls-pq-readiness"]
+    assert recipe("tls-defaults") == [None]
 
 
 def test_report_partitions_findings():

@@ -21,6 +21,16 @@ from kyberlift import __version__
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
 from kyberlift.crypto_graph import build_graph
 from kyberlift.migration_planner import build_plan, render_plan_text
+from kyberlift.patch_engine import (
+    ArtifactError,
+    PatchError,
+    PatchNotApproved,
+    PatchStatus,
+    PatchUsageError,
+    generate_patch,
+    render_patch_text,
+    write_artifacts,
+)
 from kyberlift.recipe_engine import load_recipes
 from kyberlift.risk_engine import (
     ContextError,
@@ -302,6 +312,55 @@ def plan(
     p = build_plan(_load_result(path, from_findings), _context_from(context))
     rendered = p.model_dump_json(indent=2) + "\n" if output_format is OutputFormat.json else render_plan_text(p)
     _emit(rendered, output, f"migration plan {p.plan_id} ({len(p.items)} planned change(s))")
+
+
+@app.command()
+def patch(
+    path: Annotated[Path, typer.Argument(help="Repository directory. It is never modified.", show_default=False)],
+    recipe: Annotated[str, typer.Option("--recipe", "-r", help="Recipe to apply (see 'kyberlift recipes').")],
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show the proposed diff; write nothing.")] = False,
+    output_dir: Annotated[
+        Path | None, typer.Option(help="New or empty directory outside the repository for the patch files.")
+    ] = None,
+    approve_plan: Annotated[
+        str | None, typer.Option(help="Id of the plan you reviewed ('kyberlift plan'). Required with --output-dir.")
+    ] = None,
+    finding: Annotated[list[str] | None, typer.Option("--finding", help="Limit to these finding ids.")] = None,
+    no_tests: Annotated[bool, typer.Option("--no-tests", help="Do not generate regression tests.")] = False,
+    context: Annotated[Path | None, typer.Option(help="Risk context JSON file.")] = None,
+    output_format: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.text,
+) -> None:
+    """Generate a reviewable patch on an isolated copy. The repository itself is never changed.
+
+    Exit codes: 0 patch prepared or nothing to change, 2 usage error or missing approval, 3 a check failed.
+    """
+    if dry_run == (output_dir is not None):
+        raise _fail("Choose exactly one of --dry-run (preview) or --output-dir (write patch files).", EXIT_USAGE)
+    if dry_run and approve_plan is not None:
+        raise _fail("--approve-plan only applies with --output-dir; a dry run needs no approval.", EXIT_USAGE)
+    try:
+        result = generate_patch(
+            path, recipe, approved_plan_id=approve_plan, preview=dry_run, finding_ids=finding or None,
+            include_tests=not no_tests, ctx=_context_from(context),
+        )  # fmt: skip
+    except (PatchNotApproved, PatchUsageError, ScanInputError) as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    except (PatchError, AnalyzerError) as exc:
+        raise _fail(str(exc), EXIT_FAILURE) from exc
+    if output_format is OutputFormat.json:
+        typer.echo(result.model_dump_json(indent=2))
+    else:
+        typer.echo(render_patch_text(result), nl=False)
+    if output_dir is not None and result.status is PatchStatus.PREPARED:
+        try:
+            written = write_artifacts(result, output_dir)
+        except ArtifactError as exc:
+            raise _fail(str(exc), EXIT_USAGE) from exc
+        except OSError as exc:
+            raise _fail(f"Could not write patch files to {output_dir}: {exc.strerror}", EXIT_FAILURE) from exc
+        typer.echo(f"Wrote {', '.join(written)} to {output_dir}", err=True)
+    if result.status is PatchStatus.FAILED:
+        raise typer.Exit(EXIT_FAILURE)
 
 
 @app.command()

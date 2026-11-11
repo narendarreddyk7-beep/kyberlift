@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph and migration planning work. Patch generation,
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation (preview and approved patch files) work. Verification,
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -27,6 +27,8 @@ baseline risk with its rationale, confidence, explicit assumptions and a next st
 An import with no detected operation is reported as `IMPORT_ONLY`, not as usage.
 
 ### Known gaps
+Intra-file tracking only: a `CurvePreferences` or `MaxVersion` assignment is linked to its `tls.Config`
+literal when the variable is bound once in the same file; aliases and other files are not followed.
 No type information (method calls on keys such as `key.Sign(...)` or `crypto.Signer` are not
 resolved; dot-imports are not resolved); `tls.Config` values built without a composite literal;
 cipher suites; SSH, JWT and other libraries; dependencies and vendored code; non-Go languages;
@@ -96,6 +98,37 @@ recipe (RSA, ECDSA, ECDH, certificates, capped TLS versions) are listed for expe
 Two recipes exist: `go-tls-pq-readiness` and `go-toolchain-pq-readiness` (see `recipes/README.md`).
 Generating and applying patches are separate, explicitly approved steps that are not built yet.
 
+### Patch preview and patch files
+
+```bash
+.venv/bin/kyberlift patch ./examples/go/classical-tls --recipe go-tls-pq-readiness --dry-run
+.venv/bin/kyberlift plan  ./examples/go/classical-tls                      # note the plan id
+.venv/bin/kyberlift patch ./examples/go/classical-tls --recipe go-tls-pq-readiness \
+    --output-dir ../kyberlift-patch --approve-plan <plan id>
+```
+
+The repository is never modified. The engine rescans, rebuilds the plan, copies the source into a
+private temporary directory (leaving out `.git`, symlinks and credential-like files), applies the
+recipe's single transformation there and returns a unified diff plus a rollback diff. Before a
+diff is returned it must pass static checks: preconditions re-evaluated on the copy, only planned
+files changed, only the targeted lines changed (gofmt may re-align neighbours, whitespace only),
+changed files parse and keep gofmt format, a fresh scan shows the intended result and no other
+finding moved, a second run changes nothing, and `git apply` reproduces the patched files and the
+rollback restores the originals byte for byte. If any check fails, no diff is returned.
+
+`--dry-run` needs no approval and writes nothing. Writing files needs `--approve-plan` with the
+id of the plan for the source as it is now; an approval for an older state is rejected. Patch
+files go to a new or empty directory outside the repository: `patch.diff`, `rollback.diff`,
+`patch.json`, and, when they could be generated, `tests.diff` and `generated_tests/`.
+
+Generated regression tests (`kyberlift_pq_readiness_test.go`) are kept out of the source diff.
+They check that the hybrid group is listed, that a TLS 1.3 handshake with a peer limited to
+X25519MLKEM768 succeeds, that classical-only peers still connect, that an unlisted group is still
+rejected, and log a settings snapshot. Handshakes use loopback TCP and a throwaway certificate.
+They are only generated when the configuration comes from a plain function with parameters the
+generator can fill, or a package variable; otherwise the reason is listed. **Nothing in this
+step compiles or runs code**; running the tests is the verifier's job (Phase 6).
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -106,7 +139,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
-                        migration_planner, cli
+                        migration_planner, patch_engine, cli
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema

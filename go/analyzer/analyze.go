@@ -47,10 +47,36 @@ type fileResult struct {
 
 const maxSnippetLines = 12
 
+// stmtPos locates a statement inside its statement list.
+type stmtPos struct {
+	parent ast.Node
+	index  int
+}
+
+// litBinding records the variable a tls.Config literal is bound to.
+type litBinding struct {
+	obj  *ast.Object
+	stmt ast.Stmt // statement that performs the binding; nil at package level
+}
+
+// fieldSet is an assignment `<variable>.<field> = <rhs>` for a tracked field.
+type fieldSet struct {
+	field string
+	stmt  *ast.AssignStmt
+	rhs   ast.Expr
+}
+
+type pkgVar struct {
+	name    string
+	pointer bool
+}
+
 type fileCtx struct {
 	fset     *token.FileSet
 	rel      string
+	src      []byte
 	lines    []string
+	file     *ast.File
 	imports  map[string]string // local name -> import path
 	hasPath  map[string]bool
 	usedPath map[string]bool // import path referenced via selector
@@ -58,6 +84,46 @@ type fileCtx struct {
 	handled  map[ast.Node]bool
 	partial  bool
 	out      []Finding
+
+	// Intra-file facts about tls.Config values, filled by index().
+	stmtAt    map[ast.Stmt]stmtPos
+	specStmt  map[*ast.ValueSpec]ast.Stmt
+	litBind   map[*ast.CompositeLit]litBinding
+	objLits   map[*ast.Object][]*ast.CompositeLit
+	objBinds  map[*ast.Object]int // how many times the variable is (re)bound
+	fieldSets map[*ast.Object][]fieldSet
+	pkgVars   map[*ast.CompositeLit]pkgVar
+}
+
+func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partial bool) *fileCtx {
+	c := &fileCtx{
+		fset: fset, rel: rel, src: src, lines: strings.Split(string(src), "\n"), file: f, partial: partial,
+		imports: map[string]string{}, hasPath: map[string]bool{}, usedPath: map[string]bool{},
+		hitPath: map[string]bool{}, handled: map[ast.Node]bool{},
+		stmtAt: map[ast.Stmt]stmtPos{}, specStmt: map[*ast.ValueSpec]ast.Stmt{},
+		litBind: map[*ast.CompositeLit]litBinding{}, objLits: map[*ast.Object][]*ast.CompositeLit{},
+		objBinds: map[*ast.Object]int{}, fieldSets: map[*ast.Object][]fieldSet{},
+		pkgVars: map[*ast.CompositeLit]pkgVar{},
+	}
+	for _, spec := range f.Imports {
+		if spec.Path == nil {
+			continue
+		}
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || p == "" {
+			continue
+		}
+		c.hasPath[p] = true
+		name := defaultImportName(p)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		if name != "_" && name != "." {
+			c.imports[name] = p
+		}
+	}
+	c.index()
+	return c
 }
 
 // analyzeSource parses one Go file and returns raw findings. It never
@@ -77,40 +143,7 @@ func analyzeSource(rel string, src []byte) (res fileResult) {
 	if f == nil {
 		return res
 	}
-	c := &fileCtx{
-		fset:     fset,
-		rel:      rel,
-		lines:    strings.Split(string(src), "\n"),
-		imports:  map[string]string{},
-		hasPath:  map[string]bool{},
-		usedPath: map[string]bool{},
-		hitPath:  map[string]bool{},
-		handled:  map[ast.Node]bool{},
-		partial:  err != nil,
-	}
-	type imp struct {
-		path string
-		spec *ast.ImportSpec
-	}
-	var imps []imp
-	for _, spec := range f.Imports {
-		if spec.Path == nil {
-			continue
-		}
-		p, uerr := strconv.Unquote(spec.Path.Value)
-		if uerr != nil || p == "" {
-			continue
-		}
-		imps = append(imps, imp{p, spec})
-		c.hasPath[p] = true
-		name := defaultImportName(p)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		if name != "_" && name != "." {
-			c.imports[name] = p
-		}
-	}
+	c := newFileCtx(fset, rel, src, f, err != nil)
 
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
@@ -128,23 +161,30 @@ func analyzeSource(rel string, src []byte) (res fileResult) {
 
 	// Imports of watched crypto packages that produced no finding are
 	// recorded as unconfirmed IMPORT_ONLY notes, never as confirmed usage.
-	for _, im := range imps {
-		alg, ok := watchedAlgorithm(im.path)
-		if !ok || c.hitPath[im.path] {
+	for _, spec := range f.Imports {
+		if spec.Path == nil {
+			continue
+		}
+		p, uerr := strconv.Unquote(spec.Path.Value)
+		if uerr != nil || p == "" {
+			continue
+		}
+		alg, ok := watchedAlgorithm(p)
+		if !ok || c.hitPath[p] {
 			continue
 		}
 		note := "Package is imported but no supported cryptographic operation was detected in this file."
-		if c.usedPath[im.path] {
+		if c.usedPath[p] {
 			note = "Package is imported and referenced (for example for types), but no supported cryptographic operation was detected in this file."
 		}
-		if im.spec.Name != nil && im.spec.Name.Name == "." {
+		if spec.Name != nil && spec.Name.Name == "." {
 			note = "Dot-import: unqualified calls into this package are not resolved by the scanner."
 		}
-		start := fset.Position(im.spec.Pos())
+		start := fset.Position(spec.Pos())
 		c.out = append(c.out, Finding{
 			RuleID: "go-import-only", FilePath: rel,
 			StartLine: start.Line, EndLine: start.Line, StartColumn: start.Column,
-			Algorithm: alg, Purpose: PurposeUnknown, Library: im.path, Symbol: im.path,
+			Algorithm: alg, Purpose: PurposeUnknown, Library: p, Symbol: p,
 			DetectionKind: KindImportOnly, EvidenceType: "IMPORT_DECL",
 			Snippet: c.snippet(start.Line, start.Line), Confidence: "LOW",
 			Assumptions: []string{note},
@@ -189,6 +229,119 @@ func analyzeSource(rel string, src []byte) (res fileResult) {
 	})
 	res.Findings = c.out
 	return res
+}
+
+// index collects, in one pass, the facts needed to relate a tls.Config
+// literal to later assignments made through the variable it is bound to.
+// Only identifiers resolved by the parser inside this file are tracked;
+// aliases, struct fields and other files are not.
+func (c *fileCtx) index() {
+	for _, d := range c.file.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs, ok := sp.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != len(vs.Values) {
+				continue
+			}
+			for i, name := range vs.Names {
+				if lit, ptr := c.tlsConfigLit(vs.Values[i]); lit != nil {
+					c.pkgVars[lit] = pkgVar{name: name.Name, pointer: ptr}
+				}
+			}
+		}
+	}
+	bind := func(lit *ast.CompositeLit, obj *ast.Object, stmt ast.Stmt) {
+		c.litBind[lit] = litBinding{obj: obj, stmt: stmt}
+		c.objLits[obj] = append(c.objLits[obj], lit)
+	}
+	ast.Inspect(c.file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BlockStmt:
+			for i, s := range x.List {
+				c.stmtAt[s] = stmtPos{x, i}
+			}
+		case *ast.CaseClause:
+			for i, s := range x.Body {
+				c.stmtAt[s] = stmtPos{x, i}
+			}
+		case *ast.CommClause:
+			for i, s := range x.Body {
+				c.stmtAt[s] = stmtPos{x, i}
+			}
+		case *ast.DeclStmt:
+			if gd, ok := x.Decl.(*ast.GenDecl); ok {
+				for _, sp := range gd.Specs {
+					if vs, ok := sp.(*ast.ValueSpec); ok {
+						c.specStmt[vs] = x
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, name := range x.Names {
+				if name.Obj == nil || len(x.Values) == 0 {
+					continue
+				}
+				c.objBinds[name.Obj]++
+				if len(x.Names) != len(x.Values) {
+					continue
+				}
+				if lit, _ := c.tlsConfigLit(x.Values[i]); lit != nil {
+					bind(lit, name.Obj, c.specStmt[x])
+				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range x.Lhs {
+				switch l := lhs.(type) {
+				case *ast.Ident:
+					if l.Obj == nil {
+						continue
+					}
+					c.objBinds[l.Obj]++
+					if len(x.Lhs) != len(x.Rhs) {
+						continue
+					}
+					if lit, _ := c.tlsConfigLit(x.Rhs[i]); lit != nil {
+						bind(lit, l.Obj, x)
+					}
+				case *ast.SelectorExpr:
+					id, ok := l.X.(*ast.Ident)
+					if !ok || id.Obj == nil || len(x.Lhs) != len(x.Rhs) {
+						continue
+					}
+					switch l.Sel.Name {
+					case "CurvePreferences", "MaxVersion", "MinVersion":
+						c.fieldSets[id.Obj] = append(c.fieldSets[id.Obj], fieldSet{l.Sel.Name, x, x.Rhs[i]})
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+// tlsConfigLit returns e as a crypto/tls.Config composite literal, looking
+// through parentheses and one address-of operator.
+func (c *fileCtx) tlsConfigLit(e ast.Expr) (lit *ast.CompositeLit, pointer bool) {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+			continue
+		case *ast.UnaryExpr:
+			if x.Op == token.AND && !pointer {
+				pointer, e = true, x.X
+				continue
+			}
+		case *ast.CompositeLit:
+			if x.Type != nil && c.isTLSType(x.Type, "Config") {
+				return x, pointer
+			}
+		}
+		return nil, false
+	}
 }
 
 // pkgOf resolves `x` in `x.Sel` to an import path when x is a package
@@ -297,6 +450,7 @@ func (c *fileCtx) isTLSType(e ast.Expr, name string) bool {
 type groupAnalysis struct {
 	names      []string // resolved display names, source order
 	unresolved []string // source text of elements that are not tls.<CurveID> constants
+	keyed      bool     // the literal uses index: value elements
 	hybrid     bool
 	purePQ     bool
 	classical  bool
@@ -306,6 +460,7 @@ func (c *fileCtx) analyzeGroups(lit *ast.CompositeLit) groupAnalysis {
 	var g groupAnalysis
 	for _, el := range lit.Elts {
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			g.keyed = true
 			el = kv.Value
 		}
 		if sel, ok := el.(*ast.SelectorExpr); ok {
@@ -329,42 +484,204 @@ func (c *fileCtx) analyzeGroups(lit *ast.CompositeLit) groupAnalysis {
 	return g
 }
 
+// tlsVersion evaluates a MinVersion/MaxVersion expression: a crypto/tls
+// VersionXXX constant or an integer literal. Anything else is unresolved.
+func (c *fileCtx) tlsVersion(e ast.Expr) (uint16, bool) {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return c.tlsVersion(x.X)
+	case *ast.SelectorExpr:
+		if pkg, ok := c.pkgOf(x.X); ok && pkg == "crypto/tls" {
+			switch x.Sel.Name {
+			case "VersionSSL30":
+				return 0x0300, true
+			case "VersionTLS10":
+				return 0x0301, true
+			case "VersionTLS11":
+				return 0x0302, true
+			case "VersionTLS12":
+				return 0x0303, true
+			case "VersionTLS13":
+				return 0x0304, true
+			}
+		}
+	case *ast.BasicLit:
+		if x.Kind == token.INT {
+			if v, err := strconv.ParseUint(x.Value, 0, 16); err == nil {
+				return uint16(v), true
+			}
+		}
+	}
+	return 0, false
+}
+
+func literalFields(lit *ast.CompositeLit) []string {
+	keys := []string{}
+	for _, el := range lit.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok {
+				keys = append(keys, key.Name)
+			}
+		}
+	}
+	return keys
+}
+
+// versionAttrs records MinVersion/MaxVersion as set in the literal and as
+// assigned later through the variable obj (either may be nil). It reports
+// whether some MaxVersion value could not be evaluated.
+func (c *fileCtx) versionAttrs(lit *ast.CompositeLit, obj *ast.Object, attrs map[string]any) (unresolved bool) {
+	var maxes []ast.Expr
+	note := func(field string, value ast.Expr) {
+		switch field {
+		case "MinVersion":
+			attrs["min_version"] = c.exprText(value)
+		case "MaxVersion":
+			attrs["max_version"] = c.exprText(value)
+			maxes = append(maxes, value)
+		}
+	}
+	if lit != nil {
+		for _, el := range lit.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				if key, ok := kv.Key.(*ast.Ident); ok {
+					note(key.Name, kv.Value)
+				}
+			}
+		}
+	}
+	if obj != nil {
+		for _, fs := range c.fieldSets[obj] {
+			note(fs.field, fs.rhs)
+		}
+	}
+	for _, m := range maxes {
+		v, ok := c.tlsVersion(m)
+		if !ok {
+			unresolved = true
+			continue
+		}
+		// 0 means "no maximum"; any cap below TLS 1.3 rules out hybrid groups.
+		if v != 0 && v < 0x0304 {
+			attrs["max_version_below_tls13"] = true
+			attrs["max_version"] = c.exprText(m)
+		}
+	}
+	if unresolved {
+		attrs["max_version_unresolved"] = true
+	}
+	return unresolved
+}
+
+// soleBinding returns the variable a literal is bound to when that variable
+// is bound exactly once in this file, so later field assignments through it
+// can be attributed to this literal.
+func (c *fileCtx) soleBinding(lit *ast.CompositeLit) (litBinding, bool) {
+	b, ok := c.litBind[lit]
+	if !ok || c.objBinds[b.obj] != 1 || len(c.objLits[b.obj]) != 1 {
+		return litBinding{}, false
+	}
+	return b, true
+}
+
+// runsAfter reports whether stmt b is a later statement of the same
+// statement list as a, i.e. it executes whenever control continues past a.
+func (c *fileCtx) runsAfter(a, b ast.Stmt) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	pa, ok1 := c.stmtAt[a]
+	pb, ok2 := c.stmtAt[b]
+	return ok1 && ok2 && pa.parent == pb.parent && pb.index > pa.index
+}
+
 func (c *fileCtx) visitCompositeLit(lit *ast.CompositeLit) {
 	if lit.Type == nil || !c.isTLSType(lit.Type, "Config") {
 		return
 	}
-	attrs := map[string]any{}
+	attrs := map[string]any{"literal_fields": literalFields(lit)}
 	var curveKV *ast.KeyValueExpr
 	for _, el := range lit.Elts {
-		kv, ok := el.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		switch key.Name {
-		case "CurvePreferences":
-			curveKV = kv
-		case "MinVersion", "MaxVersion":
-			attrs[strings.ToLower(key.Name[:3])+"_version"] = c.exprText(kv.Value)
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "CurvePreferences" {
+				curveKV = kv
+			}
 		}
 	}
-	if mv, ok := attrs["max_version"].(string); ok {
-		switch strings.TrimPrefix(mv, c.tlsAlias()+".") {
-		case "VersionTLS10", "VersionTLS11", "VersionTLS12", "VersionSSL30":
-			attrs["max_version_below_tls13"] = true
+	binding, bound := c.soleBinding(lit)
+	var obj *ast.Object
+	if bound {
+		obj = binding.obj
+	}
+	attrs["max_version_resolved"] = !c.versionAttrs(lit, obj, attrs)
+	c.bindingAttrs(lit, lit, attrs)
+
+	// Assignments to <variable>.CurvePreferences replace whatever the literal says.
+	var assumptions []string
+	if bound {
+		var lines []int
+		for _, fs := range c.fieldSets[obj] {
+			if fs.field != "CurvePreferences" {
+				continue
+			}
+			if c.runsAfter(binding.stmt, fs.stmt) {
+				// Always executed after the literal: the assignment finding
+				// describes the effective groups, so the literal adds nothing.
+				return
+			}
+			lines = append(lines, c.fset.Position(fs.stmt.Pos()).Line)
+		}
+		if len(lines) > 0 {
+			attrs["curve_preferences_assigned_lines"] = lines
+			assumptions = append(assumptions, fmt.Sprintf(
+				"CurvePreferences of this value is also assigned at line %s on some code paths (reported separately).", joinInts(lines)))
 		}
 	}
+
 	if curveKV == nil || isNilIdent(curveKV.Value) {
-		c.emitTLS(lit, "go-tls-default-groups", "TLS key exchange (Go default groups)", "HIGH", "AST_COMPOSITE_LITERAL", attrs,
-			[]string{"CurvePreferences is not set in this literal; a later assignment to the same value is reported separately if it is detected.",
-				"The effective default group list depends on the Go toolchain, the go.mod go line and GODEBUG settings."})
+		assumptions = append(assumptions,
+			"The effective default group list depends on the Go toolchain, the go.mod go line and GODEBUG settings.")
+		c.emitTLS(lit, "go-tls-default-groups", "TLS key exchange (Go default groups)", "HIGH", "AST_COMPOSITE_LITERAL", attrs, assumptions)
 		return
 	}
 	c.handled[curveKV] = true
-	c.classifyGroups(curveKV, curveKV.Value, "AST_COMPOSITE_LITERAL", "HIGH", attrs)
+	if f := c.classifyGroups(curveKV, curveKV.Value, "AST_COMPOSITE_LITERAL", "HIGH", attrs); f != nil {
+		f.Assumptions = append(f.Assumptions, assumptions...)
+	}
+}
+
+// receiver describes what is known about x in `x.CurvePreferences = ...`.
+type receiver struct {
+	kind string // "literal", "declared-type" or "" (unresolved)
+	lit  *ast.CompositeLit
+	obj  *ast.Object
+}
+
+func (c *fileCtx) resolveReceiver(x ast.Expr) receiver {
+	id, ok := x.(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return receiver{}
+	}
+	if lits := c.objLits[id.Obj]; len(lits) > 0 {
+		if len(lits) == 1 && c.objBinds[id.Obj] == 1 {
+			return receiver{kind: "literal", lit: lits[0], obj: id.Obj}
+		}
+		return receiver{kind: "declared-type", obj: id.Obj}
+	}
+	var typ ast.Expr
+	switch d := id.Obj.Decl.(type) {
+	case *ast.Field:
+		typ = d.Type
+	case *ast.ValueSpec:
+		typ = d.Type
+	}
+	if st, ok := typ.(*ast.StarExpr); ok {
+		typ = st.X
+	}
+	if typ != nil && c.isTLSType(typ, "Config") {
+		return receiver{kind: "declared-type", obj: id.Obj}
+	}
+	return receiver{}
 }
 
 func (c *fileCtx) visitAssign(as *ast.AssignStmt) {
@@ -377,17 +694,37 @@ func (c *fileCtx) visitAssign(as *ast.AssignStmt) {
 			continue
 		}
 		conf := "MEDIUM"
-		assumptions := []string{}
 		if lit, ok := as.Rhs[i].(*ast.CompositeLit); ok {
 			if arr, ok := lit.Type.(*ast.ArrayType); ok && c.isTLSType(arr.Elt, "CurveID") {
 				conf = "HIGH"
 			}
 		}
-		if conf != "HIGH" {
-			assumptions = append(assumptions, "Receiver type is not resolved; assumed to be a crypto/tls.Config because the field is named CurvePreferences and the file imports crypto/tls.")
+		attrs := map[string]any{}
+		var assumptions []string
+		recv := c.resolveReceiver(sel.X)
+		switch recv.kind {
+		case "literal":
+			conf = "HIGH"
+			attrs["receiver"] = "literal"
+			attrs["receiver_literal_line"] = c.fset.Position(recv.lit.Pos()).Line
+			attrs["literal_fields"] = literalFields(recv.lit)
+			attrs["max_version_resolved"] = !c.versionAttrs(recv.lit, recv.obj, attrs)
+		case "declared-type":
+			conf = "HIGH"
+			attrs["receiver"] = "declared-type"
+			// The value's initial MaxVersion is not visible here.
+			c.versionAttrs(nil, recv.obj, attrs)
+			attrs["max_version_resolved"] = false
+			assumptions = append(assumptions, "The receiving crypto/tls.Config is declared elsewhere; its other fields (including MaxVersion) are not resolved.")
+		default:
+			attrs["receiver"] = "unresolved"
+			attrs["max_version_resolved"] = false
+			if conf != "HIGH" {
+				assumptions = append(assumptions, "Receiver type is not resolved; assumed to be a crypto/tls.Config because the field is named CurvePreferences and the file imports crypto/tls.")
+			}
 		}
-		f := c.classifyGroups(as, as.Rhs[i], "AST_ASSIGNMENT", conf, map[string]any{})
-		if f != nil {
+		c.bindingAttrs(as, nil, attrs)
+		if f := c.classifyGroups(as, as.Rhs[i], "AST_ASSIGNMENT", conf, attrs); f != nil {
 			f.Assumptions = append(f.Assumptions, assumptions...)
 		}
 	}
@@ -451,16 +788,93 @@ func (c *fileCtx) emitTLS(n ast.Node, id, alg, conf, evType string, attrs map[st
 	return &c.out[len(c.out)-1]
 }
 
-// ---- helpers -----------------------------------------------------------
+// ---- where a configuration lives (used to generate regression tests) ----
 
-func (c *fileCtx) tlsAlias() string {
-	for name, p := range c.imports {
-		if p == "crypto/tls" {
-			return name
+// bindingAttrs records the top-level function that contains n or, for a
+// literal that directly initialises a package-level variable, that variable.
+func (c *fileCtx) bindingAttrs(n ast.Node, lit *ast.CompositeLit, attrs map[string]any) {
+	if c.file.Name != nil {
+		attrs["package_name"] = c.file.Name.Name
+	}
+	for _, d := range c.file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Pos() <= n.Pos() && n.Pos() < fd.End() {
+			attrs["enclosing_function"] = c.funcInfo(fd)
+			return
 		}
 	}
-	return "tls"
+	if lit != nil {
+		if pv, ok := c.pkgVars[lit]; ok {
+			attrs["package_var"] = map[string]any{"name": pv.name, "pointer": pv.pointer}
+		}
+	}
 }
+
+func (c *fileCtx) funcInfo(fd *ast.FuncDecl) map[string]any {
+	params, variadic := []map[string]any{}, false
+	if fd.Type.Params != nil {
+		for _, field := range fd.Type.Params.List {
+			if _, ok := field.Type.(*ast.Ellipsis); ok {
+				variadic = true
+			}
+			names := []string{""}
+			if len(field.Names) > 0 {
+				names = names[:0]
+				for _, n := range field.Names {
+					names = append(names, n.Name)
+				}
+			}
+			for _, name := range names {
+				params = append(params, map[string]any{"name": name, "type": c.exprText(field.Type), "canonical": c.typeCanon(field.Type)})
+			}
+		}
+	}
+	results := []map[string]any{}
+	if fd.Type.Results != nil {
+		for _, field := range fd.Type.Results.List {
+			n := len(field.Names)
+			if n == 0 {
+				n = 1
+			}
+			for i := 0; i < n; i++ {
+				results = append(results, map[string]any{"type": c.exprText(field.Type), "canonical": c.typeCanon(field.Type)})
+			}
+		}
+	}
+	return map[string]any{
+		"name":            fd.Name.Name,
+		"is_method":       fd.Recv != nil,
+		"has_type_params": fd.Type.TypeParams != nil && len(fd.Type.TypeParams.List) > 0,
+		"variadic":        variadic,
+		"params":          params,
+		"results":         results,
+	}
+}
+
+// typeCanon renders a type expression with import aliases replaced by import
+// paths, e.g. "*crypto/tls.Config". Unsupported shapes start with "?".
+func (c *fileCtx) typeCanon(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.StarExpr:
+		return "*" + c.typeCanon(x.X)
+	case *ast.ParenExpr:
+		return c.typeCanon(x.X)
+	case *ast.SelectorExpr:
+		if pkg, ok := c.pkgOf(x.X); ok {
+			return pkg + "." + x.Sel.Name
+		}
+	case *ast.ArrayType:
+		if x.Len == nil {
+			return "[]" + c.typeCanon(x.Elt)
+		}
+	case *ast.Ellipsis:
+		return "..." + c.typeCanon(x.Elt)
+	}
+	return "?" + c.exprText(e)
+}
+
+// ---- helpers -----------------------------------------------------------
 
 func (c *fileCtx) exprText(e ast.Expr) string {
 	start, end := c.fset.Position(e.Pos()), c.fset.Position(e.End())
@@ -506,6 +920,14 @@ func (c *fileCtx) snippet(start, end int) string {
 func isNilIdent(e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && id.Name == "nil"
+}
+
+func joinInts(v []int) string {
+	parts := make([]string, len(v))
+	for i, n := range v {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // defaultImportName approximates the package name for an import path

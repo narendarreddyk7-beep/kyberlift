@@ -12,7 +12,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.0"
+# 1.1: TLS findings carry receiver / MaxVersion / enclosing-function attributes, and a literal whose
+# groups are always replaced by a later assignment is no longer reported separately.
+SCHEMA_VERSION = "1.1"
 
 COVERAGE_NOTICE = (
     "Kyberlift reports only the cryptographic patterns its rules recognise in the files it could "

@@ -229,3 +229,175 @@ func TestScanFileLimitAndErrors(t *testing.T) {
 		t.Fatal("expected error for file target")
 	}
 }
+
+func findingsOf(t *testing.T, src string) []Finding {
+	t.Helper()
+	res := analyzeSource("x.go", []byte(src))
+	if res.ParseError != "" {
+		t.Fatalf("parse error: %s", res.ParseError)
+	}
+	return res.Findings
+}
+
+const tlsHead = "package p\n\nimport \"crypto/tls\"\n\n"
+
+func TestAssignmentAfterLiteralSupersedesTheLiteral(t *testing.T) {
+	fs := findingsOf(t, tlsHead+`func f(name string) *tls.Config {
+	cfg := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS13}
+	cfg.CurvePreferences = []tls.CurveID{tls.CurveP256}
+	return cfg
+}
+`)
+	if ruleIDs(fs) != "go-tls-explicit-classical-groups" {
+		t.Fatalf("rules = %s", ruleIDs(fs))
+	}
+	a := fs[0].Attributes
+	if a["receiver"] != "literal" || a["receiver_literal_line"] != 6 || a["max_version_resolved"] != true ||
+		a["min_version"] != "tls.VersionTLS13" || fs[0].Confidence != "HIGH" || len(fs[0].Assumptions) != 0 {
+		t.Fatalf("attributes = %v assumptions = %v", a, fs[0].Assumptions)
+	}
+}
+
+func TestConditionalAssignmentKeepsBothFindings(t *testing.T) {
+	fs := findingsOf(t, tlsHead+`func f(legacy bool) *tls.Config {
+	cfg := &tls.Config{}
+	if legacy {
+		cfg.CurvePreferences = []tls.CurveID{tls.CurveP256}
+	}
+	return cfg
+}
+`)
+	if ruleIDs(fs) != "go-tls-default-groups,go-tls-explicit-classical-groups" {
+		t.Fatalf("rules = %s", ruleIDs(fs))
+	}
+	lines, ok := fs[0].Attributes["curve_preferences_assigned_lines"].([]int)
+	if !ok || len(lines) != 1 || lines[0] != 8 {
+		t.Fatalf("attributes = %v", fs[0].Attributes)
+	}
+	if fs[1].Attributes["receiver"] != "literal" || fs[1].Attributes["max_version_resolved"] != true {
+		t.Fatalf("attributes = %v", fs[1].Attributes)
+	}
+}
+
+func TestReboundVariableIsNotAttributedToOneLiteral(t *testing.T) {
+	fs := findingsOf(t, tlsHead+`func f() *tls.Config {
+	cfg := &tls.Config{}
+	cfg = other()
+	cfg.CurvePreferences = []tls.CurveID{tls.CurveP256}
+	return cfg
+}
+`)
+	if ruleIDs(fs) != "go-tls-default-groups,go-tls-explicit-classical-groups" {
+		t.Fatalf("rules = %s", ruleIDs(fs))
+	}
+	if fs[1].Attributes["receiver"] != "declared-type" || fs[1].Attributes["max_version_resolved"] != false {
+		t.Fatalf("attributes = %v", fs[1].Attributes)
+	}
+}
+
+func TestParameterAndUnresolvedReceivers(t *testing.T) {
+	fs := findingsOf(t, tlsHead+`func byParam(cfg *tls.Config) { cfg.CurvePreferences = []tls.CurveID{tls.X25519} }
+func byField(s *server) { s.tls.CurvePreferences = []tls.CurveID{tls.X25519} }
+func byCall() { c := build(); c.CurvePreferences = groups }
+`)
+	if len(fs) != 3 {
+		t.Fatalf("got %d findings", len(fs))
+	}
+	if fs[0].Attributes["receiver"] != "declared-type" || fs[0].Confidence != "HIGH" || fs[0].Attributes["max_version_resolved"] != false {
+		t.Fatalf("parameter: %v", fs[0].Attributes)
+	}
+	if fs[1].Attributes["receiver"] != "unresolved" || fs[1].Confidence != "HIGH" { // typed []tls.CurveID literal
+		t.Fatalf("field: %v %s", fs[1].Attributes, fs[1].Confidence)
+	}
+	if fs[2].RuleID != "go-tls-unresolved-groups" || fs[2].Attributes["receiver"] != "unresolved" {
+		t.Fatalf("call: %+v", fs[2])
+	}
+}
+
+func TestMaxVersionTracking(t *testing.T) {
+	cases := []struct {
+		name, body                  string
+		below, unresolved, resolved any
+	}{
+		{"cap assigned later", "cfg := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}\n\tcfg.MaxVersion = tls.VersionTLS12\n\treturn cfg", true, nil, true},
+		{"numeric cap in literal", "return &tls.Config{MaxVersion: 0x0303, CurvePreferences: []tls.CurveID{tls.X25519}}", true, nil, true},
+		{"tls13 max", "return &tls.Config{MaxVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519}}", nil, nil, true},
+		{"zero max means default", "return &tls.Config{MaxVersion: 0, CurvePreferences: []tls.CurveID{tls.X25519}}", nil, nil, true},
+		{"computed max", "return &tls.Config{MaxVersion: maxFromEnv(), CurvePreferences: []tls.CurveID{tls.X25519}}", nil, true, false},
+		{"computed max assigned later", "cfg := &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}\n\tcfg.MaxVersion = limit\n\treturn cfg", nil, true, false},
+	}
+	for _, tc := range cases {
+		fs := findingsOf(t, tlsHead+"func f() *tls.Config {\n\t"+tc.body+"\n}\n")
+		if len(fs) != 1 {
+			t.Fatalf("%s: %d findings", tc.name, len(fs))
+		}
+		a := fs[0].Attributes
+		if a["max_version_below_tls13"] != tc.below || a["max_version_unresolved"] != tc.unresolved || a["max_version_resolved"] != tc.resolved {
+			t.Errorf("%s: attributes = %v", tc.name, a)
+		}
+	}
+}
+
+func TestBindingAttributes(t *testing.T) {
+	fs := findingsOf(t, `package svc
+
+import (
+	"crypto/x509"
+	secure "crypto/tls"
+)
+
+var Shared = &secure.Config{CurvePreferences: []secure.CurveID{secure.X25519}}
+
+func New(cert secure.Certificate, pool *x509.CertPool, host string, extra ...string) (*secure.Config, error) {
+	return &secure.Config{CurvePreferences: []secure.CurveID{secure.X25519}}, nil
+}
+
+func (s *srv) method() secure.Config {
+	return secure.Config{CurvePreferences: []secure.CurveID{secure.X25519}}
+}
+`)
+	// crypto/x509 is only used for a type here, so it is an import-only note.
+	if ruleIDs(fs) != "go-import-only,go-tls-explicit-classical-groups,go-tls-explicit-classical-groups,go-tls-explicit-classical-groups" {
+		t.Fatalf("rules = %s", ruleIDs(fs))
+	}
+	fs = fs[1:]
+	pv, ok := fs[0].Attributes["package_var"].(map[string]any)
+	if !ok || pv["name"] != "Shared" || pv["pointer"] != true || fs[0].Attributes["package_name"] != "svc" {
+		t.Fatalf("package var: %v", fs[0].Attributes)
+	}
+	fn, ok := fs[1].Attributes["enclosing_function"].(map[string]any)
+	if !ok || fn["name"] != "New" || fn["is_method"] != false || fn["variadic"] != true {
+		t.Fatalf("function: %v", fs[1].Attributes)
+	}
+	var canon []string
+	for _, p := range fn["params"].([]map[string]any) {
+		canon = append(canon, p["name"].(string)+" "+p["canonical"].(string))
+	}
+	if strings.Join(canon, "|") != "cert crypto/tls.Certificate|pool *crypto/x509.CertPool|host string|extra ...string" {
+		t.Fatalf("params: %v", canon)
+	}
+	results := fn["results"].([]map[string]any)
+	if len(results) != 2 || results[0]["canonical"] != "*crypto/tls.Config" || results[1]["canonical"] != "error" {
+		t.Fatalf("results: %v", results)
+	}
+	m := fs[2].Attributes["enclosing_function"].(map[string]any)
+	if m["is_method"] != true || m["results"].([]map[string]any)[0]["canonical"] != "crypto/tls.Config" {
+		t.Fatalf("method: %v", m)
+	}
+}
+
+func TestGeneratedHarnessFilesAreSkippedOnlyWhenTheyAreKyberliftTestFiles(t *testing.T) {
+	const body = GeneratedMarker + " (recipe x). DO NOT EDIT.\npackage p\nimport \"crypto/rsa\"\nfunc f() { rsa.SignPSS(nil, nil, 0, nil, nil) }\n"
+	root := t.TempDir()
+	write(t, filepath.Join(root, "kyberlift_pq_readiness_test.go"), body)
+	write(t, filepath.Join(root, "kyberlift_prod.go"), body) // not a test file: scanned
+	write(t, filepath.Join(root, "other_test.go"), body)     // not a kyberlift_ file: scanned
+	rep, err := scan(root, options{maxFileSize: 1 << 20, maxFiles: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.FilesScanned != 2 || len(rep.Findings) != 2 || len(rep.SkippedFiles) != 1 ||
+		rep.SkippedFiles[0].Reason != "test harness generated by Kyberlift" {
+		t.Fatalf("scanned=%d findings=%d skipped=%+v", rep.FilesScanned, len(rep.Findings), rep.SkippedFiles)
+	}
+}

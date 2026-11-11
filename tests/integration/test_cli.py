@@ -50,7 +50,7 @@ def test_scan_json_to_file(tmp_path):
     )
     assert r.exit_code == 1
     data = json.loads(out.read_text())
-    assert data["repository_id"] == "demo" and len(data["findings"]) == 3
+    assert data["repository_id"] == "demo" and len(data["findings"]) == 2
     assert r.stdout == ""
 
 

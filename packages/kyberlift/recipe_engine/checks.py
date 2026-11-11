@@ -18,14 +18,29 @@ Outcome = tuple[CheckStatus, str]
 
 
 def _tls13(f: Finding) -> Outcome:
+    """Hybrid groups are only negotiated in TLS 1.3, so a lower MaxVersion makes the change pointless."""
     attrs = f.source_evidence.attributes
     if attrs.get("max_version_below_tls13"):
         return N, f"MaxVersion is {attrs.get('max_version')}; hybrid groups need TLS 1.3."
-    if "max_version" in attrs:
-        return S, f"MaxVersion is {attrs['max_version']}."
+    if attrs.get("max_version_unresolved"):
+        return U, "MaxVersion is set from an expression that was not evaluated."
+    if attrs.get("max_version_resolved"):
+        if "max_version" in attrs:
+            return S, f"MaxVersion is {attrs['max_version']}."
+        where = (
+            f"the tls.Config literal at line {attrs['receiver_literal_line']}"
+            if attrs.get("receiver") == "literal"
+            else "this literal"
+        )
+        return S, (
+            f"MaxVersion is not set in {where} or through its variable in this file "
+            "(Go's default maximum allows TLS 1.3). Changes made through aliases or other files are not tracked."
+        )
+    if attrs.get("receiver") == "declared-type":
+        return U, "The tls.Config that receives this assignment is created elsewhere; its MaxVersion is not known."
     if f.source_evidence.evidence_type == "AST_ASSIGNMENT":
-        return U, "Groups are set by assignment; the MaxVersion of the receiving tls.Config was not resolved."
-    return S, "MaxVersion is not set in this literal (Go's default maximum allows TLS 1.3)."
+        return U, "The value that receives this assignment was not resolved to a tls.Config literal."
+    return U, "This scan result does not record MaxVersion tracking; scan again with the current version."
 
 
 def _hybrid_enabled(f: Finding, scan: ScanResult) -> Outcome:

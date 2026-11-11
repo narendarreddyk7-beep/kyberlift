@@ -105,3 +105,33 @@ def run_go_analyzer(
     if not isinstance(report, dict) or report.get("schema_version") != "1":
         raise AnalyzerError("Go analyzer output has an unsupported schema version")
     return report
+
+
+def _run_tool(argv: list[str], what: str) -> dict[str, Any]:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)  # noqa: S603
+    except subprocess.TimeoutExpired as exc:
+        raise AnalyzerError(f"{what} timed out") from exc
+    if proc.returncode != 0:
+        raise AnalyzerError(proc.stderr.strip() or f"{what} exited with status {proc.returncode}")
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise AnalyzerError(f"{what} produced invalid JSON output") from exc
+    if not isinstance(result, dict):
+        raise AnalyzerError(f"{what} produced an unexpected result")
+    return result
+
+
+def run_go_rewrite_tls_groups(file: Path, line: int, column: int) -> dict[str, Any]:
+    """Ask the Go rewriter for a patched copy of ``file``. The text is returned; no file is written."""
+    argv = [str(ensure_analyzer()), "rewrite-tls-groups", f"-line={line}", f"-column={column}", "--", str(file)]
+    result = _run_tool(argv, "Go rewriter")
+    if result.get("status") not in {"changed", "unchanged", "refused"}:
+        raise AnalyzerError("Go rewriter produced an unexpected result")
+    return result
+
+
+def run_go_check_format(file: Path) -> dict[str, Any]:
+    """Parse ``file`` and report whether it is in gofmt format (uses go/format; nothing is written)."""
+    return _run_tool([str(ensure_analyzer()), "check-format", "--", str(file)], "Go format check")

@@ -52,11 +52,16 @@ def test_classical_tls_inventory_links_protocol_to_groups():
     inv = build_inventory(scan_path(EXAMPLES / "classical-tls"))
     by_ref = {a.ref: a for a in inv.assets}
     protocols = [a for a in inv.assets if a.kind is AssetKind.PROTOCOL]
-    assert len(protocols) == 3
+    assert len(protocols) == 2
     server = next(p for p in protocols if p.occurrences[0].file_path == "server.go")
+    client = next(p for p in protocols if p.occurrences[0].file_path == "client.go")
     assert [by_ref[r].name for r in server.uses] == ["X25519", "ECDH (P-256)"]
+    assert [by_ref[r].name for r in client.uses] == ["ECDH (P-256)"]
     assert all(by_ref[r].nist_quantum_security_level == 0 for r in server.uses)
-    default = next(p for p in protocols if p.protocol_context["groupSelection"] == "default-groups")
+    (default,) = [
+        a for a in build_inventory(scan_path(EXAMPLES / "tls-defaults")).assets if a.kind is AssetKind.PROTOCOL
+    ]
+    assert default.protocol_context["groupSelection"] == "default-groups"
     assert default.uses == [] and "effective key exchange groups" in default.unresolved
 
 
@@ -124,7 +129,7 @@ def test_cli_cbom_to_file_and_from_findings(tmp_path):
     r = runner.invoke(app, ["cbom", str(EXAMPLES / "classical-tls"), "--output", str(out)])
     assert r.exit_code == 0 and "schema validation passed" in r.output
     direct = json.loads(out.read_text())
-    assert validation_errors(direct) == [] and len(direct["components"]) == 5
+    assert validation_errors(direct) == [] and len(direct["components"]) == 4
 
     findings = tmp_path / "findings.json"
     runner.invoke(app, ["scan", str(EXAMPLES / "classical-tls"), "--format", "json", "--output", str(findings)])

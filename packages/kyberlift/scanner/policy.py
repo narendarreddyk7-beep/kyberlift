@@ -225,6 +225,27 @@ def _classify_tls_defaults(attrs: dict[str, Any], ctx: ModuleContext) -> Classif
             what,
             "Allow TLS 1.3 after checking peer compatibility. Expert review required; no automated recipe.",
         )
+    assigned = attrs.get("curve_preferences_assigned_lines")
+    if assigned:
+        where = ", ".join(str(n) for n in assigned)
+        return Classification(
+            QuantumRelevance.CONTEXT_DEPENDENT,
+            RiskLevel.UNKNOWN,
+            f"CurvePreferences of this configuration is assigned at line {where} on some code paths (reported "
+            "separately), so the effective groups depend on the path taken.",
+            what,
+            "Review this configuration together with the assignment and decide which groups each path needs.",
+            MigrationStatus.NEEDS_CONTEXT,
+        )
+    if attrs.get("max_version_unresolved"):
+        return Classification(
+            QuantumRelevance.CONTEXT_DEPENDENT,
+            RiskLevel.UNKNOWN,
+            "MaxVersion is set from an expression the scanner does not evaluate; hybrid groups need TLS 1.3.",
+            what,
+            "Check which maximum TLS version this configuration ends up with.",
+            MigrationStatus.NEEDS_CONTEXT,
+        )
     if ctx.mlkem_disabled_by:
         return Classification(
             QV,

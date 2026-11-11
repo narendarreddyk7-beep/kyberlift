@@ -1,5 +1,5 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo dev clean
+.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo dev clean
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -37,6 +37,9 @@ report-demo: ## risk report for the classical TLS fixture using the example cont
 
 plan-demo: ## migration plan for the classical TLS fixture (read-only)
 	$(PY)/kyberlift plan ./examples/go/classical-tls
+
+patch-demo: ## preview the TLS recipe diff for the classical TLS fixture (writes nothing)
+	$(PY)/kyberlift patch ./examples/go/classical-tls --recipe go-tls-pq-readiness --dry-run
 
 dev: ## start local services (PostgreSQL only until the API exists)
 	docker compose up -d postgres

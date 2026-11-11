@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 4 complete. Next: Phase 5 (patch engine with dry-run preview).
+Phase 5 complete. Next: Phase 6 (verifier: build, test and handshake checks on trusted fixtures).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -14,16 +14,21 @@ Phase 4 complete. Next: Phase 5 (patch engine with dry-run preview).
   crypto usage graph (JSON), migration report; `kyberlift report` and `kyberlift graph`.
 - Phase 4: migration state machine, recipe format, two Go recipes with precondition checks,
   plan generator; `kyberlift plan` and `kyberlift recipes`.
+- Phase 5: patch engine (isolated workspace, re-checked preconditions, two transformations,
+  unified + rollback diff, 9 static checks, idempotency), approval by plan id, patch files,
+  generated Go regression tests; `kyberlift patch --dry-run | --output-dir --approve-plan`.
+  Scanner 0.2.0: links CurvePreferences/MaxVersion assignments to their tls.Config literal,
+  so `classical-tls/client.go` is now one finding and READY_FOR_REVIEW (was NEEDS_CONTEXT).
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–3 pass (68, 97 and 124 tests); the owner's Go is 1.27.3.
+  Phases 1–4 pass (68, 97, 124 and 147 tests); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 5–12 (patch engine, verifier, API + DB,
+Phases 6–12 (, verifier, API + DB,
 dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
 
 ## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- `pytest`: 146 passed, 1 skipped after Phase 4 (123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 171 passed, 1 skipped after Phase 5 (146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -33,8 +38,11 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - Not run: Docker. The daemon is not running in the build environment, so `make dev` /
   docker-compose.yml is untested. The GitHub Actions workflow has not been run either.
 - Fixture snippets include the `// want:` label comments (cosmetic).
-- `classical-tls/client.go` yields two findings for one config (literal with defaults, then an
-  assignment that overrides it); the scanner does not link them.
+- Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
+  handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
+- Patch engine checks are static. Nothing is compiled or run until the Phase 6 verifier.
+- Test generation skips methods, functions with parameters it cannot fill, and server configs
+  held in package variables (their certificates cannot be trusted by a test peer).
 - Risk context is per repository, not per service or path. Recipes can plan changes, but patch
   generation is not implemented, so every assessment still reports automation as not available.
 - Recipe preconditions use scan facts only: go.work files, runtime GODEBUG and dependency
@@ -47,12 +55,10 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-010).
+See docs/architecture-decisions.md (ADR-001 … ADR-015).
 
 ## Next steps
-1. Phase 5: patch engine on an isolated copy (re-check preconditions, apply the two
-   transformations, unified diff, gofmt/syntax check, rollback diff, idempotency),
-   `kyberlift patch --recipe ... --dry-run`, generated regression tests.
-2. Phase 6: verifier for project-owned fixtures. The owner's machine has Go 1.27.3; the build
-   sandbox has 1.24.7, where the negotiated TLS group is not public API (ADR-004), so handshake
-   tests must handle both.
+1. Phase 6: verifier for project-owned fixtures: apply patch + tests in an isolated copy, run
+   gofmt, go build, go vet, existing tests and generated tests, compare snapshots before/after,
+   produce an evidence report (hashes, toolchain, results). PASSED only when tests actually ran.
+2. Design (not enable) stronger isolation for external repositories before running their code.

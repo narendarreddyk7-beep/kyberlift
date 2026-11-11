@@ -110,11 +110,6 @@
       "findings": [
         {
           "file_path": "client.go",
-          "start_line": 7,
-          "rule_id": "go-tls-default-groups"
-        },
-        {
-          "file_path": "client.go",
           "start_line": 8,
           "rule_id": "go-tls-explicit-classical-groups"
         },
@@ -228,6 +223,31 @@
     },
     "symmetric-only": {
       "findings": [],
+      "parse_error_files": []
+    },
+    "tls-conditional-groups": {
+      "findings": [
+        {
+          "file_path": "config.go",
+          "start_line": 9,
+          "rule_id": "go-tls-default-groups"
+        },
+        {
+          "file_path": "config.go",
+          "start_line": 11,
+          "rule_id": "go-tls-explicit-classical-groups"
+        },
+        {
+          "file_path": "config.go",
+          "start_line": 19,
+          "rule_id": "go-tls-explicit-classical-groups"
+        },
+        {
+          "file_path": "config.go",
+          "start_line": 25,
+          "rule_id": "go-tls-explicit-classical-groups"
+        }
+      ],
       "parse_error_files": []
     },
     "tls-defaults": {
