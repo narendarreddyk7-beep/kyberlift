@@ -6,16 +6,18 @@ and never changes repository or branch-protection settings.
 
 ## 1. Create a test repository
 
-Use a throwaway repository you own. Because verification only runs Kyberlift's own fixtures, the
-repository must contain exactly one fixture and nothing else. Create a new **empty** repository on
-GitHub (no README, licence or .gitignore), for example `kyberlift-pq-demo`, then:
+Use a throwaway private repository you own. Because verification only runs Kyberlift's own
+fixtures, the repository must contain exactly one fixture and nothing else. With the GitHub CLI
+(`brew install gh`, then `gh auth login --web`):
 
 ```bash
 cp -R ~/Downloads/kyberlift/examples/go/classical-tls ~/kyberlift-pq-demo
 cd ~/kyberlift-pq-demo
-git init -b main && git add . && git commit -m "Classical TLS example"
-git remote add origin https://github.com/YOUR-USER/kyberlift-pq-demo.git
-git push -u origin main
+git init -b main
+git config user.name "$(gh api user -q .login)"
+git config user.email "$(gh api user -q .id)+$(gh api user -q .login)@users.noreply.github.com"
+git add . && git commit -m "Classical TLS example"
+gh repo create kyberlift-pq-demo --private --source . --push
 ```
 
 Do not add other files to this folder (on macOS, avoid opening it in Finder, which can create
@@ -23,40 +25,53 @@ Do not add other files to this folder (on macOS, avoid opening it in Finder, whi
 
 ## 2. Create the GitHub App
 
-GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**.
+Open https://github.com/settings/apps/new. **Set the permissions now**: an app created without
+repository permissions can be installed, but cannot be given any repository.
 
 | Field | Value |
 |---|---|
-| GitHub App name | anything unique, e.g. `kyberlift-YOUR-USER` |
-| Homepage URL | any URL, e.g. your test repository |
+| GitHub App name | anything unique, e.g. `kyberlift-` followed by your username |
+| Homepage URL | any public URL, e.g. your test repository |
 | Webhook | untick **Active** (a local API on 127.0.0.1 cannot receive webhooks; see step 5) |
-| Repository permissions | **Contents: Read and write**, **Pull requests: Read and write**, Metadata: Read-only (always required). Leave everything else at No access. |
+| Repository permissions | **Contents: Read and write**, **Pull requests: Read and write**. Metadata becomes Read-only automatically. Leave everything else at No access. |
 | Where can this app be installed | Only on this account |
 
-After creating it:
+After creating it, on the app's settings page:
 
-1. Copy the **Client ID** shown on the app's page.
-2. Under *Private keys*, choose **Generate a private key**. A `.pem` file downloads. Store it
-   outside any repository and make it readable only by you:
+1. Copy the **Client ID** (starts with `Iv`). It is an identifier, not a secret.
+2. Open **Credentials**, then the **Key pairs** tab, and generate a private key. A file ending in
+   `.private-key.pem` downloads. Do **not** create a client secret: Kyberlift does not use one.
+   Store the key outside any repository, readable only by you:
 
    ```bash
    mkdir -p ~/.kyberlift && mv ~/Downloads/*.private-key.pem ~/.kyberlift/github-app.pem
    chmod 600 ~/.kyberlift/github-app.pem
    ```
 
-   Kyberlift refuses a key file that other users can read.
-3. Choose **Install App** → your account → **Only select repositories** → the test repository.
+   Kyberlift refuses a key file that other users can read. Never paste the key's contents
+   anywhere.
+3. **Install App** → **Install** on your account → **Only select repositories** → the test
+   repository. The installation page should list "Read and write access to code and pull
+   requests" under Permissions and the repository under Repository access.
 
-## 3. Start Kyberlift with the app
+If you add permissions to an app that is already installed, GitHub asks the account owner to
+accept them: reload the installation page (Settings → Applications → the app → Configure) and
+accept the new permissions before selecting the repository.
+
+## 3. Check the setup
 
 ```bash
 cd ~/Downloads/kyberlift
-export KYBERLIFT_GITHUB_APP_ID=YOUR_CLIENT_ID
+export KYBERLIFT_GITHUB_APP_ID=<the Client ID>
 export KYBERLIFT_GITHUB_PRIVATE_KEY_FILE=$HOME/.kyberlift/github-app.pem
-KYBERLIFT_WORKSPACES=$HOME/kyberlift-pq-demo make api
+.venv/bin/kyberlift github status
+.venv/bin/python scripts/github_diagnose.py
 ```
 
-`.venv/bin/kyberlift github status` shows which settings are present without printing them.
+`github status` shows which settings are present and whether the key file is usable, without
+printing any values; `configured` is `True` only when the key can be read. `github_diagnose.py`
+asks GitHub, as the app, where it is installed and which repositories it can reach. Both are
+read-only.
 
 ## 4. Open the pull request
 
@@ -67,14 +82,14 @@ In the dashboard at http://127.0.0.1:8000:
 3. On the verification page, **Choose a GitHub repository**, select the test repository, then
    **Open pull request** and confirm.
 
-Or from the command line:
+Or from the command line (this is the sequence used for the first live pull request):
 
 ```bash
-.venv/bin/kyberlift plan ~/kyberlift-pq-demo                     # copy the plan id
-.venv/bin/kyberlift patch ~/kyberlift-pq-demo -r go-tls-pq-readiness --output-dir /tmp/kl-pr/patch --approve-plan PLAN_ID
+PLAN=$(.venv/bin/kyberlift plan ~/kyberlift-pq-demo --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["plan_id"])')
+.venv/bin/kyberlift patch ~/kyberlift-pq-demo -r go-tls-pq-readiness --output-dir /tmp/kl-pr/patch --approve-plan "$PLAN"
 .venv/bin/kyberlift verify ~/kyberlift-pq-demo --patch-dir /tmp/kl-pr/patch --output /tmp/kl-pr/evidence.json
 .venv/bin/kyberlift github pr ~/kyberlift-pq-demo --patch-dir /tmp/kl-pr/patch --evidence /tmp/kl-pr/evidence.json \
-    --github-repo YOUR-USER/kyberlift-pq-demo            # shows the description; add --approve to send it
+    --github-repo "$(gh api user -q .login)/kyberlift-pq-demo"   # shows the description; add --approve to send it
 ```
 
 What Kyberlift does on GitHub, and nothing more:
@@ -87,6 +102,18 @@ What Kyberlift does on GitHub, and nothing more:
 4. Creates a **new** branch `kyberlift/<recipe>-<patch id>`. If that branch exists, it stops.
 5. Opens a pull request with the purpose, affected code, diff, standards, verification results,
    limitations, rollback steps and a review checklist.
+
+## Troubleshooting
+
+| Message | Cause and fix |
+|---|---|
+| `private_key_problem ... cannot be read: No such file or directory` | No key file at that path. Generate one under Credentials → Key pairs and move it as in step 2. |
+| `... is readable by other users` | Run `chmod 600` on the key file. |
+| `The GitHub App has no contents or pull requests permission` | The app was created without repository permissions. Set them (Permissions & events), save, accept them on the installation, then select the repository. |
+| `The GitHub App is not installed on the <owner> account` | Install the app (step 2.3). |
+| `... is installed on <owner>, but <repo> is not selected` | Add the repository under Repository access in the installation settings. |
+| `Branch kyberlift/... already exists on <owner>/<repo>; it is left untouched.` | A pull request for this exact patch was already opened. Kyberlift never reuses a branch. |
+| `<file> on main differs from the verified original` | The repository changed since verification. Pull, then scan, plan, patch and verify again. |
 
 ## 5. Optional: webhooks
 

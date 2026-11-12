@@ -43,6 +43,10 @@ def app_jwt(issuer: str, private_key_pem: bytes, now: float | None = None) -> st
     return jwt.encode({"iat": t - 60, "exp": t + 540, "iss": str(issuer)}, private_key_pem, algorithm="RS256")
 
 
+def _covers(granted: object, needed: str) -> bool:
+    return granted == "write" or (needed == "read" and granted == "read")
+
+
 class GitHubClient:
     def __init__(self, settings: GitHubSettings, transport: httpx.BaseTransport | None = None) -> None:
         self.settings = settings
@@ -99,8 +103,7 @@ class GitHubClient:
             inst = self.request("GET", f"/repos/{quote(owner)}/{quote(name)}/installation", app)
         except GitHubError as exc:
             if exc.status == 404:
-                raise GitHubError(404, f"The Kyberlift GitHub App is not installed on {owner}/{name}, or that "
-                                       "repository was not selected in the installation.") from exc  # fmt: skip
+                raise GitHubError(404, self._why_not_installed(owner, name, app)) from exc
             raise
         body = {"repositories": [name], "permissions": REQUIRED_PERMISSIONS}
         data = self.request("POST", f"/app/installations/{int(inst['id'])}/access_tokens", app, json=body)
@@ -108,6 +111,31 @@ class GitHubClient:
         if name not in repos:
             raise GitHubError(403, f"The installation token does not include {owner}/{name}.")
         return str(data["token"])
+
+    def _why_not_installed(self, owner: str, name: str, app: str) -> str:
+        """GitHub answers 404 for three different setup problems; say which one it is."""
+        generic = (f"The Kyberlift GitHub App is not installed on {owner}/{name}, or that repository was not "
+                   "selected in the installation.")  # fmt: skip
+        try:
+            info = self.request("GET", "/app", app) or {}
+            granted = info.get("permissions") or {}
+            missing = [k for k, need in REQUIRED_PERMISSIONS.items() if not _covers(granted.get(k), need)]
+            if missing:
+                return (
+                    f"The GitHub App has no {' or '.join(m.replace('_', ' ') for m in missing)} permission, so it "
+                    "cannot be given any repository. In the app's settings (Permissions & events) set Contents and "
+                    "Pull requests to 'Read and write' and save; then accept the new permissions on the "
+                    f"installation and select {owner}/{name} under Repository access."
+                )
+            installs = self.request("GET", "/app/installations", app) or []
+            accounts = {str((i.get("account") or {}).get("login", "")).lower() for i in installs}
+            if owner.lower() not in accounts:
+                return (f"The GitHub App is not installed on the {owner} account. Install it (app settings, "
+                        f"Install App) and select {owner}/{name}.")  # fmt: skip
+            return (f"The GitHub App is installed on {owner}, but {owner}/{name} is not selected. Add it under "
+                    "Repository access in the installation's settings.")  # fmt: skip
+        except GitHubError:
+            return generic
 
     def accessible_repositories(self) -> list[str]:
         """Repositories the app's installations were explicitly granted (first 100 per installation)."""

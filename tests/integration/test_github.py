@@ -406,3 +406,43 @@ def test_cli_github_commands(verified, tmp_path, monkeypatch):
     assert preview.exit_code == 2 and "## Purpose" in preview.output and "Nothing was sent to GitHub" in preview.output
     unconfigured = runner.invoke(app, [*args, "--approve"])
     assert unconfigured.exit_code == 2 and "not configured" in unconfigured.output
+
+
+def test_explains_which_setup_step_is_missing(keys, verified):
+    """GitHub answers 404 for all three; the owner saw the vague message in a live setup."""
+    repo, patch, v = verified
+
+    def attempt(fake, client):
+        with pytest.raises(GitHubError) as exc:
+            open_pull_request(
+                client, patch=patch, verification=v, local_root=repo, github_repository=REPO, approve=True
+            )
+        assert fake.pulls == []
+        return str(exc.value)
+
+    fake, client = make(keys, installed=False)
+    fake.app_permissions = {"metadata": "read"}  # app created without repository permissions
+    msg = attempt(fake, client)
+    assert "no contents or pull requests permission" in msg and "Read and write" in msg
+
+    fake, client = make(keys, installed=False)
+    assert "not installed on the octo-test account" in attempt(fake, client)
+
+    fake, client = make(keys, installed=False)
+    fake.installation_accounts = ["octo-test"]  # installed, repository not selected
+    assert "pq-demo is not selected" in attempt(fake, client)
+
+
+def test_status_reports_an_unusable_key_file(tmp_path):
+    from kyberlift.github_integration.config import GitHubSettings
+
+    missing = GitHubSettings(issuer="Iv23liX", private_key_file=tmp_path / "nope.pem")
+    status = missing.status()
+    assert status["private_key_file_set"] is True and "cannot be read" in status["private_key_problem"]
+    assert status["configured"] is False
+    key = tmp_path / "k.pem"
+    key.write_bytes(b"-----BEGIN " + b"PRIVATE KEY-----\nx\n")  # never printed by status
+    key.chmod(0o644)
+    status = GitHubSettings(issuer="Iv23liX", private_key_file=key).status()
+    assert "readable by other users" in status["private_key_problem"] and status["configured"] is False
+    assert "PRIVATE KEY" not in str(status)

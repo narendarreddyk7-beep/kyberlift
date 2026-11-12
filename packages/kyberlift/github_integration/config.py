@@ -37,6 +37,16 @@ class GitHubSettings:
     def app_configured(self) -> bool:
         return bool(self.issuer and self.private_key_file)
 
+    def _key_problem(self) -> str | None:
+        """Why the key file cannot be used, or None. Never includes the key itself."""
+        if self.private_key_file is None:
+            return None
+        try:
+            self.read_private_key()
+        except GitHubNotConfigured as exc:
+            return str(exc)
+        return None
+
     def read_private_key(self) -> bytes:
         if not self.app_configured or self.private_key_file is None:
             raise GitHubNotConfigured(
@@ -58,10 +68,12 @@ class GitHubSettings:
 
     def status(self) -> dict[str, object]:
         """Safe to show to clients: says what is set, never the values."""
+        problem = self._key_problem()
         return {
-            "configured": self.app_configured,
+            "configured": self.app_configured and problem is None,
             "app_id_set": bool(self.issuer),
             "private_key_file_set": self.private_key_file is not None,
+            "private_key_problem": problem,
             "webhook_secret_set": bool(self.webhook_secret),
             "api_url": self.api_url,
             "required_permissions": REQUIRED_PERMISSIONS,

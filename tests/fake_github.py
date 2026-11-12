@@ -29,6 +29,10 @@ class FakeGitHub:
     pulls: list[dict] = field(default_factory=list)
     token_requests: list[dict] = field(default_factory=list)
     objects: dict[str, object] = field(default_factory=dict)  # sha -> blob bytes | tree dict | commit dict
+    app_permissions: dict[str, str] = field(
+        default_factory=lambda: {"contents": "write", "pull_requests": "write", "metadata": "read"}
+    )
+    installation_accounts: list[str] = field(default_factory=list)  # accounts the app is installed on
 
     def add_repo(self, full_name: str, files: dict[str, bytes], installed: bool = True) -> None:
         self.repos[full_name] = dict(files)
@@ -63,8 +67,11 @@ class FakeGitHub:
         if path.startswith("/app"):
             claims = jwt.decode(auth.removeprefix("Bearer "), self.public_key, algorithms=["RS256"])
             assert claims["iss"] == self.issuer and claims["exp"] - claims["iat"] <= 600
+            if path == "/app":
+                return self._json(200, {"slug": "kyberlift-test", "permissions": self.app_permissions})
             if path == "/app/installations":
-                return self._json(200, [{"id": 7}])
+                owners = self.installation_accounts or sorted({n.split("/")[0] for n in self.installed})
+                return self._json(200, [{"id": 7, "account": {"login": o}} for o in owners])
             if path.endswith("/access_tokens"):
                 self.token_requests.append(body)
                 repos = [{"name": n.split("/")[1]} for n in sorted(self.installed) if not body.get("repositories")

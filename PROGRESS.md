@@ -55,6 +55,12 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   profile); `make demo` end-to-end script with a test; deployment guide; architecture overview;
   user guide split out of the README; README rewritten; CHANGELOG; ADR-022; `make help`;
   PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
+- Live GitHub test by the project owner (2026-11-12): verification PASSED on a private test
+  repository and Kyberlift opened pull request #1 there through a GitHub App (new branch, one
+  commit, nothing merged). The setup exposed three gaps, now fixed: `github status` did not check
+  the key file, a missing permission or repository selection was reported as "not installed",
+  and the guide did not match GitHub's current app pages (Credentials, Key pairs).
+  `scripts/github_diagnose.py` added.
 - Confirmed by the project owner on macOS (Apple silicon, Colima): Phase 12 lint and tests
   (264 Python, 29 web), `make demo` PASSED on Go 1.27.3, and the first real `docker compose build`
   (83 s); the container started healthy with accounts authentication, and a scan, preview and
@@ -102,8 +108,8 @@ method calls; other languages. Open security items: docs/security/security-revie
   the Compose postgres profile.
 - AI: never run against a real model. Tests use recorded request/response shapes from the
   providers' documentation; real behaviour depends on the model the operator chooses.
-- GitHub: never run against real GitHub. All tests use the in-memory fake; real behaviour
-  (permissions, rate limits, new token format) is unconfirmed until the owner's live test.
+- GitHub: one live run (below); rate limits, organisation installations, GitHub Enterprise and
+  webhooks are still untested against real GitHub.
 - Dashboard: no per-finding selection in the planner (a recipe is previewed for all its ready
   findings); long operations show a busy label, not progress; not tested in Safari or Firefox.
 - API: scans and verification still run inside the request; login throttling is per process
@@ -127,8 +133,7 @@ method calls; other languages. Open security items: docs/security/security-revie
 See docs/architecture-decisions.md (ADR-001 … ADR-022).
 
 ## Next steps
-1. Owner (optional): live GitHub pull-request test (docs/security/github-app.md); live AI test
-   with a local model (docs/security/ai-assistant.md).
+1. Owner (optional): live AI test with a local model (docs/security/ai-assistant.md).
 2. Owner (optional): push to a GitHub repository you own so CI runs, including the x86-64
    container build.
 3. Then the post-MVP work listed under Remaining, starting with the verification sandbox.

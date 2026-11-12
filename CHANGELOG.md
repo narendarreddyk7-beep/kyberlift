@@ -27,10 +27,16 @@ Not certified, validated or independently audited. See `PROGRESS.md` for what wa
 - Scanner benchmark on 36 labelled repositories (`make benchmark`), dependency and secret
   audit (`make audit`).
 
+### Fixed after the first live GitHub run
+- `kyberlift github status` reports whether the key file is usable; `configured` requires it.
+- A 404 from GitHub's installation lookup now says which setup step is missing (permissions,
+  installation, repository selection).
+- Setup guide updated for GitHub's current app pages; `scripts/github_diagnose.py`.
+
 ### Known limitations
 - Go only. Method calls through interfaces, dot imports, `net/http` TLS defaults, JWT and SSH
   libraries and `crypto/dsa` are not detected (`docs/benchmark.md`).
 - Verification runs only on bundled examples until a sandbox exists.
 - Scans and verification run inside the HTTP request; no job queue.
-- Not yet run: a live GitHub App, a live AI model, the CI workflow (the container was built and
-  verified on macOS arm64 only).
+- Not yet run: a live AI model, the CI workflow (the container was built and verified on macOS
+  arm64 only). One live GitHub pull request was opened; webhooks are untested.

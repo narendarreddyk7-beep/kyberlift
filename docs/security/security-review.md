@@ -24,7 +24,8 @@ Out of scope: the operator's host, reverse proxy, database server and GitHub org
 - Compared password hashing with the OWASP Password Storage Cheat Sheet.
 
 Not done: fuzzing, load testing, a review by someone outside the project, a test against a
-real GitHub organisation or a real AI model, browsers other than the one used in development.
+real GitHub organisation (one personal-account pull request was tested live) or a real AI model,
+browsers other than the one used in development.
 
 ## Assets and threats
 
