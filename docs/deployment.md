@@ -150,6 +150,9 @@ code. Protect backups like the source itself.
   the root filesystem, and could execute files in `/tmp` and the home directory. Without the
   explicit `exec` option Docker's default `noexec` blocked that, which would have broken
   verification; the probe caught this before release.
+- Real image: built by the project owner on macOS (Apple silicon, Colima, Docker 29.9.3, classic
+  builder) in 83 s; admin created with `docker compose run`, container reported healthy, health
+  endpoint answered with accounts authentication.
 - The CI workflow builds the real image, checks it refuses to start without an admin, waits for
   the healthcheck, and runs a scan, preview and verification through the API. It has not been
   run yet: it runs when the repository is pushed to GitHub.

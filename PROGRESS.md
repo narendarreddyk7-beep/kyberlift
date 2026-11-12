@@ -55,6 +55,9 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   profile); `make demo` end-to-end script with a test; deployment guide; architecture overview;
   user guide split out of the README; README rewritten; CHANGELOG; ADR-022; `make help`;
   PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
+- Confirmed by the project owner on macOS (Apple silicon, Colima): Phase 12 lint and tests
+  (264 Python, 29 web), `make demo` PASSED on Go 1.27.3, and the first real `docker compose build`
+  (83 s); the container started healthy with accounts authentication.
 - Confirmed by the project owner on macOS: Phase 11 accounts flow (CLI accounts, admin
   registration through the API, viewer sees only the granted repository, controls hidden).
 
@@ -87,8 +90,8 @@ method calls; other languages. Open security items: docs/security/security-revie
 - All fixtures except `invalid-source` build with `go build ./...`.
 
 ## Known bugs / limitations
-- Not run: a real `docker compose build`/`up` (no registry reachable in the build environment)
-  and the GitHub Actions workflow. Both run in CI on the first push.
+- Container: built and started on the owner's Mac; verification inside the real container not
+  yet confirmed. The GitHub Actions workflow has not run yet.
 - Fixture snippets include the `// want:` label comments (cosmetic).
 - Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
