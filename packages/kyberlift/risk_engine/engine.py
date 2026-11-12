@@ -121,11 +121,11 @@ def categorize(f: Finding) -> Category:
 def _automation(f: Finding) -> Automation:
     rule, attrs = f.source_evidence.rule_id, f.source_evidence.attributes
     planned = (
-        "A recipe can plan this change (kyberlift plan). Automated patch generation is not implemented yet, "
-        "so no automated change is available."
+        "A recipe can prepare a reviewable patch for this pattern when its preconditions hold "
+        "(kyberlift plan, then kyberlift patch --dry-run). Nothing is applied automatically."
     )
     if rule == "go-tls-explicit-classical-groups":
-        return Automation(supported=False, recipe_id="go-tls-pq-readiness", note=planned)
+        return Automation(supported=True, recipe_id="go-tls-pq-readiness", note=planned)
     if rule == "go-tls-default-groups" and f.quantum_relevance is QuantumRelevance.QUANTUM_VULNERABLE:
         if attrs.get("max_version_below_tls13"):
             return Automation(
@@ -135,7 +135,7 @@ def _automation(f: Finding) -> Automation:
             return Automation(
                 supported=False, note="The hybrid group was disabled deliberately; find out why before changing it."
             )
-        return Automation(supported=False, recipe_id="go-toolchain-pq-readiness", note=planned)
+        return Automation(supported=True, recipe_id="go-toolchain-pq-readiness", note=planned)
     if categorize(f) in {Category.POST_QUANTUM, Category.UNCONFIRMED}:
         return Automation(supported=False, note="No migration is indicated for this finding.")
     return Automation(supported=False, note="No automated recipe exists for this pattern; expert review required.")

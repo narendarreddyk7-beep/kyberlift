@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation (preview and approved patch files) work. Verification,
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation and verification of Kyberlift's own fixtures work. The
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -129,6 +129,32 @@ They are only generated when the configuration comes from a plain function with 
 generator can fill, or a package variable; otherwise the reason is listed. **Nothing in this
 step compiles or runs code**; running the tests is the verifier's job (Phase 6).
 
+### Verification and evidence
+
+```bash
+make verify-demo        # scratch copy of a fixture: plan -> patch -> verify -> evidence.json
+.venv/bin/kyberlift verify <repo> --patch-dir <patch dir> --output evidence.json
+```
+
+`verify` checks the patch files against their recorded hashes and the source against the
+revision the patch was made for, then works in two private copies. On the original it confirms
+the build and existing tests pass, and runs the generated tests to see them fail. On the patched
+copy it runs gofmt checks, `go build`, `go vet`, existing tests and the generated handshake
+tests, and compares the logged TLS settings before and after.
+
+| Status | Meaning |
+|---|---|
+| PASSED | every required step ran and passed |
+| PARTIAL | everything that ran passed, but a required step could not run (for example no test could be generated) |
+| FAILED | a step failed; the patch is not verified |
+| BLOCKED | nothing was executed: inputs do not match, the original is already broken, or the code is not trusted |
+
+**Only Kyberlift's own fixtures are executed.** A tree must be byte-identical to a directory under
+`examples/go`; there is no override. Running your own repositories needs the sandbox described in
+`docs/security/sandbox-design.md`, which is not built. The evidence report (JSON) records source
+and patch hashes, recipe version, Go toolchain, every step and test outcome, and limitations.
+Exit codes: `0` PASSED, `1` PARTIAL, `2` usage, `3` FAILED, `4` BLOCKED.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -139,7 +165,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
-                        migration_planner, patch_engine, cli
+                        migration_planner, patch_engine, verifier, cli
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema

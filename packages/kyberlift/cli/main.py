@@ -43,6 +43,7 @@ from kyberlift.risk_engine import (
 )
 from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
 from kyberlift.schema import RiskLevel, ScanResult
+from kyberlift.verifier import VerificationStatus, VerifyUsageError, render_verification_text, verify_patch
 
 EXIT_OK, EXIT_FINDINGS, EXIT_USAGE, EXIT_FAILURE = 0, 1, 2, 3
 ATTENTION = {RiskLevel.CRITICAL, RiskLevel.HIGH, RiskLevel.MEDIUM, RiskLevel.UNKNOWN}
@@ -361,6 +362,32 @@ def patch(
         typer.echo(f"Wrote {', '.join(written)} to {output_dir}", err=True)
     if result.status is PatchStatus.FAILED:
         raise typer.Exit(EXIT_FAILURE)
+
+
+@app.command()
+def verify(
+    path: Annotated[Path, typer.Argument(help="Repository directory the patch was made for. Never modified.")],
+    patch_dir: Annotated[Path, typer.Option(help="Directory written by 'kyberlift patch --output-dir'.")],
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write the evidence report (JSON) here.")
+    ] = None,
+    output_format: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.text,
+) -> None:
+    """Build and test a prepared patch in an isolated copy and produce an evidence report.
+
+    Code is executed only for Kyberlift's own fixtures; anything else is BLOCKED.
+    Exit codes: 0 PASSED, 1 PARTIAL, 2 usage error, 3 FAILED, 4 BLOCKED.
+    """
+    try:
+        v = verify_patch(path, patch_dir)
+    except VerifyUsageError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    report = v.model_dump_json(indent=2) + "\n"
+    typer.echo(report if output_format is OutputFormat.json else render_verification_text(v), nl=False)
+    if output is not None:
+        _emit(report, output, f"evidence report {v.verification_id}")
+    codes = {VerificationStatus.PASSED: 0, VerificationStatus.PARTIAL: 1, VerificationStatus.FAILED: 3}
+    raise typer.Exit(codes.get(v.status, 4))
 
 
 @app.command()

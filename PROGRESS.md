@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 5 complete. Next: Phase 6 (verifier: build, test and handshake checks on trusted fixtures).
+Phase 6 complete. Next: Phase 7 (FastAPI backend and database).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -19,16 +19,20 @@ Phase 5 complete. Next: Phase 6 (verifier: build, test and handshake checks on t
   generated Go regression tests; `kyberlift patch --dry-run | --output-dir --approve-plan`.
   Scanner 0.2.0: links CurvePreferences/MaxVersion assignments to their tls.Config literal,
   so `classical-tls/client.go` is now one finding and READY_FOR_REVIEW (was NEEDS_CONTEXT).
+- Phase 6: verifier (inputs and trust gate, baseline, apply, format, build, vet, existing tests,
+  generated migration/interoperability tests, before/after snapshot comparison), statuses
+  PASSED/FAILED/PARTIAL/BLOCKED, evidence report; `kyberlift verify`, `make verify-demo`;
+  sandbox design document (design only).
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–4 pass (68, 97, 124 and 147 tests); the owner's Go is 1.27.3.
+  Phases 1–5 pass (68, 97, 124, 147 and 172 tests); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 6–12 (, verifier, API + DB,
+Phases 7–12 (, verifier, API + DB,
 dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
 
 ## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- `pytest`: 171 passed, 1 skipped after Phase 5 (146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 179 passed, 1 skipped after Phase 6 (171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -40,7 +44,12 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - Fixture snippets include the `// want:` label comments (cosmetic).
 - Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
-- Patch engine checks are static. Nothing is compiled or run until the Phase 6 verifier.
+- Verification executes code only for bundled fixtures. The sandbox for other repositories is
+  designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
+- Generated tests and the verifier have only been run on Go 1.24.7 (build sandbox); the owner's
+  machine has Go 1.27.3.
+- No `apply` command: a verified patch is applied by the reviewer (`git apply`) until the GitHub
+  pull-request flow (Phase 9) exists.
 - Test generation skips methods, functions with parameters it cannot fill, and server configs
   held in package variables (their certificates cannot be trusted by a test peer).
 - Risk context is per repository, not per service or path. Recipes can plan changes, but patch
@@ -55,10 +64,10 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-015).
+See docs/architecture-decisions.md (ADR-001 … ADR-016).
 
 ## Next steps
-1. Phase 6: verifier for project-owned fixtures: apply patch + tests in an isolated copy, run
-   gofmt, go build, go vet, existing tests and generated tests, compare snapshots before/after,
-   produce an evidence report (hashes, toolchain, results). PASSED only when tests actually ran.
-2. Design (not enable) stronger isolation for external repositories before running their code.
+1. Phase 7: FastAPI app, SQLAlchemy models + Alembic migrations (repositories, scan_runs,
+   crypto_findings, migration_plans, patch_runs, verification_runs, evidence_artifacts,
+   audit_events), workspace allow-list for paths, API tests. SQLite for tests, PostgreSQL via compose.
+2. Phase 8: React dashboard on that API.

@@ -154,3 +154,19 @@ block is no longer reported; a conditional replacement keeps both findings and r
 UNKNOWN. A configuration received as a parameter is `declared-type`: its MaxVersion is unknown,
 so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated when they are
 `tls.VersionXXX` constants or integer literals; anything else makes the TLS-1.3 precondition UNKNOWN.
+
+## ADR-016 — Verifier (Phase 6)
+* Execution is gated by content, not by path or flag: the source tree's hash must equal that of a
+  bundled fixture. This keeps "external code execution disabled" true even when a fixture is copied
+  elsewhere, and makes the gate impossible to bypass from the CLI.
+* The original is verified first. If it does not build or its tests already fail, the run is
+  BLOCKED rather than FAILED, because the failure cannot be attributed to the patch.
+* The generated tests are also run on the original. The hybrid handshake tests must fail there
+  (`tests-detect-the-change`); otherwise passing them afterwards proves little and the run is PARTIAL.
+* "Existing tests" is NOT_RUN (optional) when the project has none; it is never reported as passed.
+* Behaviour preservation is a differential check: each generated Snapshot test logs the TLS
+  settings; before and after may differ only in CurvePreferences (TLS recipe) or not at all
+  (toolchain recipe).
+* The evidence report is the verification record itself (no separate evidence store yet).
+* The run environment is reduced (GOPROXY=off, GOTOOLCHAIN=local, CGO_ENABLED=0, private TMPDIR)
+  but is explicitly not a sandbox; see docs/security/sandbox-design.md.

@@ -43,7 +43,7 @@ def test_cli_report_markdown_without_context():
     r = runner.invoke(app, ["report", str(EXAMPLES / "classical-tls")])
     assert r.exit_code == 0
     assert "**none provided**" in r.output and "recipe `go-tls-pq-readiness`" in r.output
-    assert "**Automated change:** not available" in r.output and "does not prove the absence" in r.output
+    assert "**Automated change:** available" in r.output and "does not prove the absence" in r.output
 
 
 def test_cli_report_context_changes_levels(tmp_path):

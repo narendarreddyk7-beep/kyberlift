@@ -35,6 +35,7 @@ ignore = ["S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S603", "S607", "E501"]
+"packages/kyberlift/verifier/engine.py" = ["E501", "S603"]  # fixed argv, trusted fixtures only
 "packages/kyberlift/patch_engine/testgen.py" = ["E501"]  # embedded Go source
 
 [tool.mypy]

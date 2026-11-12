@@ -101,7 +101,7 @@ def test_every_assessment_has_the_six_explanation_points_and_honest_automation()
         for a in assess_all(scan_path(d).findings):
             assert all([a.what_was_found, a.purpose, a.why_quantum_matters, a.context_needed, a.migration_approach])
             assert a.automation.note and a.facts
-            assert a.automation.supported is False  # no recipe is implemented yet
+            assert a.automation.supported is (a.automation.recipe_id is not None)
 
 
 def test_planned_recipes_are_matched_to_the_right_findings():
