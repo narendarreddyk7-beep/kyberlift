@@ -49,8 +49,9 @@ What the container does:
 - Publishes port 8000 on 127.0.0.1 only.
 - Refuses to start until an admin account exists or `KYBERLIFT_API_TOKEN` is set, because inside
   a container it listens on all interfaces.
-- Contains the Go toolchain, because verification builds and tests Go code. `GOTOOLCHAIN=local`
-  stops Go from downloading other toolchains.
+- Contains the Go toolchain (Go 1.27, set by `GO_VERSION` in the Dockerfile), because verification
+  builds and tests Go code. Keep it on a Go release that still receives security fixes.
+  `GOTOOLCHAIN=local` stops Go from downloading other toolchains.
 
 Useful commands:
 

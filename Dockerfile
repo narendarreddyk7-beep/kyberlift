@@ -8,12 +8,14 @@
 # dashboard build, Go analyzer source and verification fixtures relative to it.
 # It contains the Go toolchain because verification builds and tests Go code.
 
-ARG GO_VERSION=1.24
+# Go used to build the analyzer and to run verification inside the image. Keep it on a Go release
+# that still receives security fixes; Kyberlift itself works with Go 1.24 or newer.
+ARG GO_VERSION=1.27
 ARG NODE_VERSION=22
 ARG PYTHON_VERSION=3.12
 
 # ---- Go analyzer --------------------------------------------------------------------------
-FROM golang:${GO_VERSION}-bookworm AS analyzer
+FROM golang:${GO_VERSION} AS analyzer
 WORKDIR /src
 COPY go/analyzer/ ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/kyberlift-go-analyzer .
@@ -27,7 +29,7 @@ COPY apps/web/ ./
 RUN npm run build
 
 # ---- Go toolchain for verification ----------------------------------------------------------
-FROM golang:${GO_VERSION}-bookworm AS gotoolchain
+FROM golang:${GO_VERSION} AS gotoolchain
 
 # ---- runtime ------------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-bookworm

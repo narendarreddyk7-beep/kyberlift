@@ -55,6 +55,11 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   profile); `make demo` end-to-end script with a test; deployment guide; architecture overview;
   user guide split out of the README; README rewritten; CHANGELOG; ADR-022; `make help`;
   PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
+- First CI runs on GitHub (2026-11-12, owner's private repository): the container job passed
+  (first x86-64 image build, scan/preview/verify PASSED inside it) and every test step passed,
+  including PostgreSQL 16. `make audit` failed on pip 25.0.1 in CI's virtual environment, then the
+  govulncheck install failed because it needs Go 1.26+. Fixed: pip upgraded in setup and image,
+  tests and audit on stable Go, a minimum-Go (1.24) job, image on Go 1.27.
 - Live GitHub test by the project owner (2026-11-12): verification PASSED on a private test
   repository and Kyberlift opened pull request #1 there through a GitHub App (new branch, one
   commit, nothing merged). The setup exposed three gaps, now fixed: `github status` did not check

@@ -33,6 +33,14 @@ Not certified, validated or independently audited. See `PROGRESS.md` for what wa
   installation, repository selection).
 - Setup guide updated for GitHub's current app pages; `scripts/github_diagnose.py`.
 
+### Fixed after the first CI run on GitHub
+- `make setup` and the container image upgrade pip first: CI's Python created environments with
+  pip 25.0.1, which has known vulnerabilities, and `make audit` failed.
+- CI runs the tests and the audit on the current stable Go (govulncheck now needs Go 1.26 or newer,
+  and Go 1.24 no longer receives fixes); a separate job keeps testing the Go 1.24 minimum.
+- The container image uses Go 1.27 instead of Go 1.24.
+- CI actions updated to versions that run on Node.js 24.
+
 ### Known limitations
 - Go only. Method calls through interfaces, dot imports, `net/http` TLS defaults, JWT and SSH
   libraries and `crypto/dsa` are not detected (`docs/benchmark.md`).
