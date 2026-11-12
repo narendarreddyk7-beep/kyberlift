@@ -47,6 +47,7 @@ def test_users_lifecycle(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     r = runner.invoke(app, ["users", "grant", "vera", "--repository", "nope", "--role", "viewer"])
     assert r.exit_code == 2 and "No repository" in r.output
+    assert "Registered repositories in this database: demo." in r.output
     r = runner.invoke(app, ["users", "grant", "vera", "--repository", "r1", "--role", "admin"])
     assert r.exit_code == 2
     r = runner.invoke(app, ["users", "list"])

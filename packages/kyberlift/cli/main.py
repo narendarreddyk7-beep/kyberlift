@@ -656,7 +656,12 @@ def users_grant(
             select(Repository).where(or_(Repository.id == repository, Repository.name == repository))
         ).all()
         if len(repos) != 1:
-            raise _fail(f"{'No' if not repos else 'More than one'} repository matches {repository!r}.", EXIT_USAGE)
+            known = ", ".join(sorted(db.scalars(select(Repository.name)).all())) or "none registered yet"
+            raise _fail(
+                f"{'No' if not repos else 'More than one'} repository matches {repository!r}. "
+                f"Registered repositories in this database: {known}.",
+                EXIT_USAGE,
+            )
         try:
             parsed = None if role.lower() == "none" else Role.parse(role)
             grant(db, user, repos[0].id, parsed)
