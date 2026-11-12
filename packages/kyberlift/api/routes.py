@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from kyberlift import __version__
 from kyberlift.ai_assistant import Assistant, make_provider
 from kyberlift.api.app import ApiError
+from kyberlift.api.auth import Principal, Role
 from kyberlift.api.config import Settings
 from kyberlift.api.models import (
     AuditEvent,
@@ -124,6 +125,23 @@ class ExplainIn(BaseModel):
     )
 
 
+class UserIn(BaseModel):
+    model_config = _STRICT
+    username: str = Field(min_length=2, max_length=63)
+    password: str = Field(min_length=12, max_length=1024)
+    role: str = Field(pattern=r"^(viewer|operator|admin)$")
+
+
+class GrantIn(BaseModel):
+    model_config = _STRICT
+    role: str | None = Field(pattern=r"^(viewer|operator)$")
+
+
+class DisableIn(BaseModel):
+    model_config = _STRICT
+    disabled: bool
+
+
 class VerifyIn(BaseModel):
     model_config = _STRICT
     approve_plan_id: str = Field(description="Id of the plan shown by the preview. Sending it is the approval.")
@@ -146,6 +164,7 @@ class MigrationOut(BaseModel):
 class VerificationOut(BaseModel):
     id: str
     migration_id: str
+    repository_id: str
     status: str
     state: str
     executed_at: datetime
@@ -181,22 +200,61 @@ def resolve_workspace_path(raw: str, settings: Settings) -> Path:
 def build_router(
     settings: Settings,
     session: Callable[[], Iterator[Session]],
-    actor: Callable[..., str],
+    actor: Callable[..., Principal],
     github_transport: Any = None,
     ai_transport: Any = None,
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(actor)])
     Db = Annotated[Session, Depends(session)]
-    Who = Annotated[str, Depends(actor)]
+    Who = Annotated[Principal, Depends(actor)]
 
-    def audit(db: Session, who: str, action: str, entity_type: str, entity_id: str, **detail: Any) -> None:
-        db.add(AuditEvent(actor=who, action=action, entity_type=entity_type, entity_id=entity_id, detail=detail))
+    def audit(db: Session, who: Principal, action: str, entity_type: str, entity_id: str, **detail: Any) -> None:
+        db.add(AuditEvent(actor=who.name, action=action, entity_type=entity_type, entity_id=entity_id, detail=detail))
 
-    def get_or_404(db: Session, model: type[Any], ident: str, what: str) -> Any:
+    def get_or_404[M](db: Session, model: type[M], ident: str, what: str) -> M:
         row = db.get(model, ident)
         if row is None:
             raise ApiError(404, "not_found", f"{what} not found.")
         return row
+
+    # ---- authorisation ---------------------------------------------------
+    # A repository the caller has no grant on answers 404, exactly like one that does not exist,
+    # so ids cannot be probed. A known repository with too low a role answers 403.
+
+    def need(who: Principal, repository_id: str, role: Role, what: str) -> None:
+        have = who.role_on(repository_id)
+        if have is None:
+            raise ApiError(404, "not_found", f"{what} not found.")
+        if have < role:
+            raise ApiError(403, "forbidden", f"This needs the {role.label} role on the repository.")
+
+    def repo_for(db: Session, who: Principal, ident: str, role: Role = Role.VIEWER) -> Repository:
+        r = get_or_404(db, Repository, ident, "Repository")
+        need(who, r.id, role, "Repository")
+        return r
+
+    def scan_for(db: Session, who: Principal, ident: str, role: Role = Role.VIEWER) -> ScanRun:
+        s = get_or_404(db, ScanRun, ident, "Scan")
+        need(who, s.repository_id, role, "Scan")
+        return s
+
+    def migration_for(db: Session, who: Principal, ident: str, role: Role = Role.VIEWER) -> PatchRun:
+        m = get_or_404(db, PatchRun, ident, "Migration")
+        need(who, m.repository_id, role, "Migration")
+        return m
+
+    def verification_for(db: Session, who: Principal, ident: str, role: Role = Role.VIEWER) -> VerificationRun:
+        v = get_or_404(db, VerificationRun, ident, "Verification")
+        run = db.get(PatchRun, v.patch_run_id)
+        need(who, run.repository_id if run else "", role, "Verification")
+        return v
+
+    def visible_repo_ids(db: Session, who: Principal) -> list[str]:
+        return who.visible(list(db.scalars(select(Repository.id)).all()))
+
+    def require_global(who: Principal, role: Role) -> None:
+        if who.role < role:
+            raise ApiError(403, "forbidden", f"This needs the {role.label} role.")
 
     def repo_out(db: Session, r: Repository) -> RepositoryOut:
         scans = db.scalars(
@@ -217,6 +275,7 @@ def build_router(
 
     @router.post("/repositories", status_code=201, tags=["repositories"])
     def register_repository(body: RepositoryIn, db: Db, who: Who) -> RepositoryOut:
+        require_global(who, Role.ADMIN)
         real = resolve_workspace_path(body.path, settings)
         if db.scalar(select(Repository).where(Repository.path == str(real))) is not None:
             raise ApiError(409, "already_registered", "This directory is already registered.")
@@ -230,18 +289,19 @@ def build_router(
         return repo_out(db, repo)
 
     @router.get("/repositories", tags=["repositories"])
-    def list_repositories(db: Db) -> list[RepositoryOut]:
-        return [repo_out(db, r) for r in db.scalars(select(Repository).order_by(Repository.created_at)).all()]
+    def list_repositories(db: Db, who: Who) -> list[RepositoryOut]:
+        rows = db.scalars(select(Repository).order_by(Repository.created_at)).all()
+        return [repo_out(db, r) for r in rows if who.role_on(r.id) is not None]
 
     @router.get("/repositories/{repository_id}", tags=["repositories"])
-    def get_repository(repository_id: str, db: Db) -> RepositoryOut:
-        return repo_out(db, get_or_404(db, Repository, repository_id, "Repository"))
+    def get_repository(repository_id: str, db: Db, who: Who) -> RepositoryOut:
+        return repo_out(db, repo_for(db, who, repository_id))
 
     # ---- scans -----------------------------------------------------------
 
     @router.post("/scans", status_code=201, tags=["scans"])
     def start_scan(body: ScanIn, db: Db, who: Who) -> ScanOut:
-        repo = get_or_404(db, Repository, body.repository_id, "Repository")
+        repo = repo_for(db, who, body.repository_id, Role.OPERATOR)
         run = ScanRun(repository_id=repo.id, status="FAILED", stats={})
         db.add(run)
         db.flush()
@@ -269,23 +329,24 @@ def build_router(
 
     @router.get("/scans", tags=["scans"])
     def list_scans(
-        db: Db, repository_id: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 50
+        db: Db, who: Who, repository_id: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 50
     ) -> list[ScanOut]:
-        q = select(ScanRun).order_by(ScanRun.started_at.desc()).limit(limit)
+        q = select(ScanRun).where(ScanRun.repository_id.in_(visible_repo_ids(db, who)))
+        q = q.order_by(ScanRun.started_at.desc()).limit(limit)
         if repository_id:
             q = q.where(ScanRun.repository_id == repository_id)
         return [scan_out(s) for s in db.scalars(q).all()]
 
     @router.get("/scans/{scan_id}", tags=["scans"])
-    def get_scan(scan_id: str, db: Db) -> ScanOut:
-        return scan_out(get_or_404(db, ScanRun, scan_id, "Scan"))
+    def get_scan(scan_id: str, db: Db, who: Who) -> ScanOut:
+        return scan_out(scan_for(db, who, scan_id))
 
     @router.get("/scans/{scan_id}/findings", tags=["scans"])
     def scan_findings(
-        scan_id: str, db: Db, risk_level: RiskLevel | None = None, purpose: str | None = None,
+        scan_id: str, db: Db, who: Who, risk_level: RiskLevel | None = None, purpose: str | None = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200, offset: Annotated[int, Query(ge=0)] = 0,
     ) -> dict[str, Any]:  # fmt: skip
-        get_or_404(db, ScanRun, scan_id, "Scan")
+        scan_for(db, who, scan_id)
         q = select(CryptoFinding).where(CryptoFinding.scan_id == scan_id)
         if risk_level:
             q = q.where(CryptoFinding.risk_level == risk_level.value)
@@ -295,8 +356,8 @@ def build_router(
         return {"total": len(rows), "items": [r.data for r in rows[offset : offset + limit]]}
 
     @router.get("/scans/{scan_id}/cbom", tags=["scans"])
-    def scan_cbom(scan_id: str, db: Db) -> dict[str, Any]:
-        run = get_or_404(db, ScanRun, scan_id, "Scan")
+    def scan_cbom(scan_id: str, db: Db, who: Who) -> dict[str, Any]:
+        run = scan_for(db, who, scan_id)
         if run.result is None:
             raise ApiError(409, "scan_failed", "This scan did not complete, so it has no CBOM.")
         bom = to_cyclonedx(build_inventory(ScanResult.model_validate(run.result)))
@@ -331,7 +392,7 @@ def build_router(
     @router.post("/migrations/preview", status_code=201, tags=["migrations"])
     def preview_migration(body: PreviewIn, db: Db, who: Who) -> MigrationOut:
         """Plan and dry-run a recipe. Nothing is written to the repository and no approval is recorded."""
-        repo = get_or_404(db, Repository, body.repository_id, "Repository")
+        repo = repo_for(db, who, body.repository_id, Role.OPERATOR)
         if body.recipe_id not in load_recipes():
             raise ApiError(422, "unknown_recipe", f"Unknown recipe. Available: {', '.join(load_recipes())}.")
         path = repo_path(repo)
@@ -347,8 +408,8 @@ def build_router(
         return migration_out(db, run)
 
     @router.get("/migrations/{migration_id}", tags=["migrations"])
-    def get_migration(migration_id: str, db: Db) -> MigrationOut:
-        return migration_out(db, get_or_404(db, PatchRun, migration_id, "Migration"))
+    def get_migration(migration_id: str, db: Db, who: Who) -> MigrationOut:
+        return migration_out(db, migration_for(db, who, migration_id))
 
     @router.post("/migrations/{migration_id}/verify", status_code=201, tags=["migrations"])
     def verify_migration(migration_id: str, body: VerifyIn, db: Db, who: Who) -> VerificationOut:
@@ -356,7 +417,7 @@ def build_router(
 
         Code is executed only for Kyberlift's own fixtures; other sources come back BLOCKED.
         """
-        run = get_or_404(db, PatchRun, migration_id, "Migration")
+        run = migration_for(db, who, migration_id, Role.OPERATOR)
         if run.status != PatchStatus.PREPARED.value:
             raise ApiError(409, "nothing_to_verify", "This migration has no prepared change to verify.")
         repo = get_or_404(db, Repository, run.repository_id, "Repository")
@@ -400,41 +461,51 @@ def build_router(
             select(EvidenceArtifact).where(EvidenceArtifact.verification_run_id == v.id).order_by(EvidenceArtifact.name)
         ).all()
         pr = db.scalar(select(PullRequestRow).where(PullRequestRow.verification_run_id == v.id))
-        return VerificationOut(id=v.id, migration_id=v.patch_run_id, status=v.status, state=v.state,
+        run = db.get(PatchRun, v.patch_run_id)
+        return VerificationOut(id=v.id, migration_id=v.patch_run_id, repository_id=run.repository_id if run else "",
+                               status=v.status, state=v.state,
                                executed_at=v.executed_at, verification=v.data,
                                evidence=[{"id": e.id, "kind": e.kind, "name": e.name, "sha256": e.sha256} for e in ev],
                                pull_request=pr_out(pr) if pr else None)  # fmt: skip
 
     @router.get("/verifications/{verification_id}", tags=["migrations"])
-    def get_verification(verification_id: str, db: Db) -> VerificationOut:
-        return verification_out(db, get_or_404(db, VerificationRun, verification_id, "Verification"))
+    def get_verification(verification_id: str, db: Db, who: Who) -> VerificationOut:
+        return verification_out(db, verification_for(db, who, verification_id))
 
     @router.get("/evidence/{evidence_id}", tags=["migrations"])
-    def get_evidence(evidence_id: str, db: Db) -> dict[str, Any]:
+    def get_evidence(evidence_id: str, db: Db, who: Who) -> dict[str, Any]:
         e = get_or_404(db, EvidenceArtifact, evidence_id, "Evidence artifact")
+        v = db.get(VerificationRun, e.verification_run_id)
+        run = db.get(PatchRun, v.patch_run_id) if v else None
+        need(who, run.repository_id if run else "", Role.VIEWER, "Evidence artifact")
         return {"id": e.id, "verification_id": e.verification_run_id, "kind": e.kind, "name": e.name,
                 "sha256": e.sha256, "created_at": e.created_at, "content": e.content}  # fmt: skip
 
     # ---- read models for the dashboard -----------------------------------
 
-    def stored_result(db: Session, scan_id: str) -> tuple[ScanRun, ScanResult]:
-        run = get_or_404(db, ScanRun, scan_id, "Scan")
+    def stored_result(
+        db: Session, who: Principal, scan_id: str, role: Role = Role.VIEWER
+    ) -> tuple[ScanRun, ScanResult]:
+        run = scan_for(db, who, scan_id, role)
         if run.result is None:
             raise ApiError(409, "scan_failed", "This scan did not complete.")
         return run, ScanResult.model_validate(run.result)
 
-    def latest_scans(db: Session) -> dict[str, ScanRun]:
-        """Most recent completed scan of each repository."""
+    def latest_scans(db: Session, repo_ids: list[str]) -> dict[str, ScanRun]:
+        """Most recent completed scan of each of the given repositories."""
         latest: dict[str, ScanRun] = {}
-        for s in db.scalars(select(ScanRun).where(ScanRun.status == "COMPLETED").order_by(ScanRun.started_at)).all():
+        q = select(ScanRun).where(ScanRun.status == "COMPLETED", ScanRun.repository_id.in_(repo_ids))
+        for s in db.scalars(q.order_by(ScanRun.started_at)).all():
             latest[s.repository_id] = s
         return latest
 
     @router.get("/dashboard", tags=["dashboard"])
-    def dashboard(db: Db) -> dict[str, Any]:
-        """Counts computed from stored rows only. Findings are those of each repository's latest completed scan."""
-        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
-        latest = latest_scans(db)
+    def dashboard(db: Db, who: Who) -> dict[str, Any]:
+        """Counts computed from stored rows only, over the repositories the caller may see.
+        Findings are those of each repository's latest completed scan."""
+        ids = visible_repo_ids(db, who)
+        names = {r.id: r.name for r in db.scalars(select(Repository).where(Repository.id.in_(ids))).all()}
+        latest = latest_scans(db, ids)
         by_risk: dict[str, int] = {}
         if latest:
             rows = db.execute(
@@ -442,12 +513,17 @@ def build_router(
                 .group_by(CryptoFinding.risk_level)
             ).all()  # fmt: skip
             by_risk = {level: n for level, n in rows}
-        recent = db.scalars(select(ScanRun).order_by(ScanRun.started_at.desc()).limit(8)).all()
-        patches = db.scalars(select(PatchRun)).all()
-        verifications = db.scalars(select(VerificationRun)).all()
+        recent = db.scalars(
+            select(ScanRun).where(ScanRun.repository_id.in_(ids)).order_by(ScanRun.started_at.desc()).limit(8)
+        ).all()
+        patches = db.scalars(select(PatchRun).where(PatchRun.repository_id.in_(ids))).all()
+        verifications = db.scalars(
+            select(VerificationRun).join(PatchRun, VerificationRun.patch_run_id == PatchRun.id)
+            .where(PatchRun.repository_id.in_(ids))
+        ).all()  # fmt: skip
         return {
             "repositories": len(names),
-            "scans": db.scalar(select(func.count()).select_from(ScanRun)) or 0,
+            "scans": db.scalar(select(func.count()).select_from(ScanRun).where(ScanRun.repository_id.in_(ids))) or 0,
             "findings_total": sum(by_risk.values()),
             "findings_by_risk": by_risk,
             "findings_requiring_review": sum(
@@ -465,11 +541,12 @@ def build_router(
         }
 
     @router.get("/findings", tags=["dashboard"])
-    def all_findings(db: Db, repository_id: str | None = None) -> dict[str, Any]:
-        """Findings of the latest completed scan of each repository (filtering and sorting happen in the UI)."""
-        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
+    def all_findings(db: Db, who: Who, repository_id: str | None = None) -> dict[str, Any]:
+        """Findings of the latest completed scan of each visible repository (filtering and sorting happen in the UI)."""
+        ids = visible_repo_ids(db, who)
+        names = {r.id: r.name for r in db.scalars(select(Repository).where(Repository.id.in_(ids))).all()}
         items: list[dict[str, Any]] = []
-        for repo_id, s in latest_scans(db).items():
+        for repo_id, s in latest_scans(db, ids).items():
             if repository_id and repo_id != repository_id:
                 continue
             rows = db.scalars(
@@ -484,8 +561,8 @@ def build_router(
         return {"total": len(items), "items": items}
 
     @router.get("/scans/{scan_id}/findings/{finding_id}", tags=["scans"])
-    def finding_detail(scan_id: str, finding_id: str, db: Db) -> dict[str, Any]:
-        run, result = stored_result(db, scan_id)
+    def finding_detail(scan_id: str, finding_id: str, db: Db, who: Who) -> dict[str, Any]:
+        run, result = stored_result(db, who, scan_id)
         finding = next((f for f in result.findings if f.finding_id == finding_id), None)
         if finding is None:
             raise ApiError(404, "not_found", "Finding not found.")
@@ -521,40 +598,41 @@ def build_router(
                            long_lived_signatures=long_lived)  # fmt: skip
 
     @router.get("/scans/{scan_id}/report", tags=["scans"])
-    def scan_report(scan_id: str, db: Db, data_sensitivity: DataSensitivity | None = None, exposure: Exposure | None = None,
+    def scan_report(scan_id: str, db: Db, who: Who, data_sensitivity: DataSensitivity | None = None, exposure: Exposure | None = None,
                     long_lived_signatures: bool | None = None) -> dict[str, Any]:  # fmt: skip
-        _, result = stored_result(db, scan_id)
+        _, result = stored_result(db, who, scan_id)
         return build_report(result, risk_context(data_sensitivity, exposure, long_lived_signatures)).model_dump(
             mode="json"
         )
 
     @router.get("/scans/{scan_id}/report.md", tags=["scans"], response_class=PlainTextResponse)
-    def scan_report_markdown(scan_id: str, db: Db, data_sensitivity: DataSensitivity | None = None,
+    def scan_report_markdown(scan_id: str, db: Db, who: Who, data_sensitivity: DataSensitivity | None = None,
                              exposure: Exposure | None = None, long_lived_signatures: bool | None = None) -> str:  # fmt: skip
-        _, result = stored_result(db, scan_id)
+        _, result = stored_result(db, who, scan_id)
         return render_markdown(build_report(result, risk_context(data_sensitivity, exposure, long_lived_signatures)))
 
     @router.get("/scans/{scan_id}/graph", tags=["scans"])
-    def scan_graph(scan_id: str, db: Db) -> dict[str, Any]:
-        _, result = stored_result(db, scan_id)
+    def scan_graph(scan_id: str, db: Db, who: Who) -> dict[str, Any]:
+        _, result = stored_result(db, who, scan_id)
         return build_graph(result).model_dump(mode="json")
 
     @router.get("/scans/{scan_id}/plan", tags=["scans"])
-    def scan_plan(scan_id: str, db: Db) -> dict[str, Any]:
+    def scan_plan(scan_id: str, db: Db, who: Who) -> dict[str, Any]:
         """The migration plan for the stored scan result (read-only; nothing is generated)."""
-        _, result = stored_result(db, scan_id)
+        _, result = stored_result(db, who, scan_id)
         return build_plan(result).model_dump(mode="json")
 
     @router.get("/scans/{scan_id}/result", tags=["scans"])
-    def scan_result(scan_id: str, db: Db) -> dict[str, Any]:
-        run, _ = stored_result(db, scan_id)
+    def scan_result(scan_id: str, db: Db, who: Who) -> dict[str, Any]:
+        run, _ = stored_result(db, who, scan_id)
         assert run.result is not None
         return run.result
 
     @router.get("/migrations", tags=["migrations"])
-    def list_migrations(db: Db, repository_id: str | None = None) -> list[dict[str, Any]]:
-        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
-        q = select(PatchRun).order_by(PatchRun.created_at.desc()).limit(200)
+    def list_migrations(db: Db, who: Who, repository_id: str | None = None) -> list[dict[str, Any]]:
+        ids = visible_repo_ids(db, who)
+        names = {r.id: r.name for r in db.scalars(select(Repository).where(Repository.id.in_(ids))).all()}
+        q = select(PatchRun).where(PatchRun.repository_id.in_(ids)).order_by(PatchRun.created_at.desc()).limit(200)
         if repository_id:
             q = q.where(PatchRun.repository_id == repository_id)
         out = []
@@ -571,19 +649,26 @@ def build_router(
         return out
 
     @router.get("/verifications", tags=["migrations"])
-    def list_verifications(db: Db) -> list[dict[str, Any]]:
-        rows = db.scalars(select(VerificationRun).order_by(VerificationRun.executed_at.desc()).limit(200)).all()
+    def list_verifications(db: Db, who: Who) -> list[dict[str, Any]]:
+        q = select(VerificationRun).join(PatchRun, VerificationRun.patch_run_id == PatchRun.id)
+        q = q.where(PatchRun.repository_id.in_(visible_repo_ids(db, who)))
+        rows = db.scalars(q.order_by(VerificationRun.executed_at.desc()).limit(200)).all()
         return [{"id": v.id, "migration_id": v.patch_run_id, "status": v.status, "state": v.state,
                  "executed_at": v.executed_at, "summary": v.data.get("summary", ""),
                  "recipe_id": v.data.get("recipe_id", "")} for v in rows]  # fmt: skip
 
     @router.get("/settings", tags=["system"])
-    def read_settings() -> dict[str, Any]:
-        """Effective configuration. Read-only: settings are changed through environment variables."""
+    def read_settings(db: Db, who: Who) -> dict[str, Any]:
+        """Effective configuration. Read-only: settings are changed through environment variables.
+        Workspace paths are shown to admins only."""
+        from kyberlift.api.auth import accounts_exist
+
+        auth = ["accounts" if accounts_exist(db) else None, "bearer token" if settings.api_token else None]
         return {
             "version": __version__,
-            "approved_workspaces": [str(w) for w in settings.workspaces],
-            "authentication": "bearer token" if settings.api_token else "disabled (local single-user mode)",
+            "approved_workspaces": [str(w) for w in settings.workspaces] if who.is_admin else [],
+            "authentication": " + ".join(a for a in auth if a) or "disabled (local single-user mode, loopback only)",
+            "allowed_hosts": list(settings.allowed_hosts),
             "database": settings.database_url.split("://")[0],
             "scanner": {"languages": ["go"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
                         "ignored_directories": ["vendor", "node_modules", "testdata", "third_party", ".*", "_*"]},
@@ -605,13 +690,13 @@ def build_router(
     @router.post("/ai/explain", tags=["ai"])
     def ai_explain(body: ExplainIn, db: Db, who: Who) -> dict[str, Any]:
         """Deterministic explanation plus, when configured, an advisory AI explanation."""
-        run, result = stored_result(db, body.scan_id)
+        run, result = stored_result(db, who, body.scan_id, Role.OPERATOR)
         finding = next((f for f in result.findings if f.finding_id == body.finding_id), None)
         if finding is None:
             raise ApiError(404, "not_found", "Finding not found.")
         code = None
         if body.include_code:
-            detail = finding_detail(body.scan_id, body.finding_id, db)
+            detail = finding_detail(body.scan_id, body.finding_id, db, who)
             ex = detail["excerpt"]
             code = "\n".join(ex["lines"]) if ex["available"] else finding.source_evidence.snippet
         assistant = Assistant(settings.ai, make_provider(settings.ai, ai_transport))
@@ -634,8 +719,9 @@ def build_router(
         return settings.github.status()
 
     @router.get("/github/repositories", tags=["github"])
-    def github_repositories() -> list[str]:
+    def github_repositories(who: Who) -> list[str]:
         """Repositories the GitHub App was explicitly granted. Only these can receive pull requests."""
+        require_global(who, Role.OPERATOR)
         try:
             with github() as gh:
                 return gh.accessible_repositories()
@@ -647,8 +733,8 @@ def build_router(
     @router.post("/migrations/{migration_id}/pull-request", status_code=201, tags=["github"])
     def create_pull_request(migration_id: str, body: PullRequestIn, db: Db, who: Who) -> dict[str, Any]:
         """Open a pull request for a PASSED verification. Never merges; never overwrites a branch."""
-        run = get_or_404(db, PatchRun, migration_id, "Migration")
-        v = get_or_404(db, VerificationRun, body.verification_id, "Verification")
+        run = migration_for(db, who, migration_id, Role.OPERATOR)
+        v = verification_for(db, who, body.verification_id, Role.OPERATOR)
         if v.patch_run_id != run.id:
             raise ApiError(422, "wrong_verification", "This verification belongs to a different migration.")
         if not body.approve:
@@ -686,9 +772,76 @@ def build_router(
         db.add(row)
         run.state = MigrationStatus.PULL_REQUEST_OPENED.value
         db.flush()
-        audit(db, who, "pull_request.opened", "pull_request", row.id, url=result.url, approved_by=who, draft=body.draft)
+        audit(
+            db,
+            who,
+            "pull_request.opened",
+            "pull_request",
+            row.id,
+            url=result.url,
+            approved_by=who.name,
+            draft=body.draft,
+        )
         db.commit()
         return pr_out(row)
+
+    # ---- accounts (admin only) --------------------------------------------
+
+    def user_or_404(db: Session, user_id: str) -> Any:
+        from kyberlift.api.models import User
+
+        return get_or_404(db, User, user_id, "User")
+
+    @router.get("/users", tags=["accounts"])
+    def list_users(db: Db, who: Who) -> list[dict[str, Any]]:
+        from kyberlift.api.auth import user_out
+        from kyberlift.api.models import User
+
+        require_global(who, Role.ADMIN)
+        return [user_out(db, u) for u in db.scalars(select(User).order_by(User.username)).all()]
+
+    @router.post("/users", status_code=201, tags=["accounts"])
+    def add_user(body: UserIn, db: Db, who: Who) -> dict[str, Any]:
+        """Create an account. The first account must be an admin; creating it ends local single-user mode."""
+        from kyberlift.api.auth import create_user, user_out
+
+        require_global(who, Role.ADMIN)
+        try:
+            user = create_user(db, body.username, body.password, Role.parse(body.role))
+        except ValueError as exc:
+            raise ApiError(422, "invalid_user", str(exc)) from exc
+        audit(db, who, "user.created", "user", user.id, username=user.username, role=user.role)
+        db.commit()
+        return user_out(db, user)
+
+    @router.put("/users/{user_id}/grants/{repository_id}", tags=["accounts"])
+    def set_grant(user_id: str, repository_id: str, body: GrantIn, db: Db, who: Who) -> dict[str, Any]:
+        """Give a user viewer or operator access to one repository, or remove it with role null."""
+        from kyberlift.api.auth import grant, user_out
+
+        require_global(who, Role.ADMIN)
+        user = user_or_404(db, user_id)
+        get_or_404(db, Repository, repository_id, "Repository")
+        try:
+            grant(db, user, repository_id, Role.parse(body.role) if body.role else None)
+        except ValueError as exc:
+            raise ApiError(422, "invalid_grant", str(exc)) from exc
+        audit(db, who, "user.grant", "user", user.id, repository_id=repository_id, role=body.role)
+        db.commit()
+        return user_out(db, user)
+
+    @router.post("/users/{user_id}/disable", tags=["accounts"])
+    def disable_user(user_id: str, body: DisableIn, db: Db, who: Who) -> dict[str, Any]:
+        from kyberlift.api.auth import set_disabled, user_out
+
+        require_global(who, Role.ADMIN)
+        user = user_or_404(db, user_id)
+        if body.disabled and user.id == who.user_id:
+            raise ApiError(409, "cannot_disable_self", "You cannot disable your own account.")
+        set_disabled(db, user, body.disabled)
+        audit(db, who, "user.disabled" if body.disabled else "user.enabled", "user", user.id)
+        db.commit()
+        return user_out(db, user)
 
     @router.get("/recipes", tags=["migrations"])
     def list_recipes() -> list[dict[str, Any]]:

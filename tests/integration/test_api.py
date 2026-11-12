@@ -4,7 +4,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from kyberlift.api.app import create_app
 from kyberlift.api.config import Settings
 from kyberlift.api.db import alembic_config, make_session_factory, upgrade
@@ -13,7 +12,7 @@ from kyberlift.cbom import validation_errors
 from kyberlift.patch_engine import tree_digest
 from sqlalchemy import create_engine, inspect, select
 
-from ..conftest import EXAMPLES
+from ..conftest import EXAMPLES, api_client
 
 V1 = "/api/v1"
 
@@ -28,7 +27,7 @@ def env(tmp_path):
     upgrade(url)  # the real Alembic migrations, not create_all
     settings = Settings(database_url=url, workspaces=(workspace.resolve(),))
     app = create_app(settings)
-    return TestClient(app), workspace, app, tmp_path
+    return api_client(app), workspace, app, tmp_path
 
 
 def register(client, path: Path, name="demo") -> str:
@@ -46,7 +45,7 @@ def test_migrations_create_exactly_the_model_schema(tmp_path):
     engine = create_engine(url)
     assert set(inspect(engine).get_table_names()) - {"alembic_version"} == {
         "repositories", "scan_runs", "crypto_findings", "migration_plans", "patch_runs", "verification_runs",
-        "evidence_artifacts", "audit_events", "pull_requests",
+        "evidence_artifacts", "audit_events", "pull_requests", "users", "sessions", "repository_access",
     }  # fmt: skip
     with engine.connect() as conn:
         assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
@@ -66,7 +65,7 @@ def test_health_and_openapi(env):
 
 
 def test_health_reports_an_unmigrated_database(tmp_path):
-    client = TestClient(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'empty.db'}")))
+    client = api_client(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'empty.db'}")))
     assert client.get(f"{V1}/health").json()["status"] == "degraded"
 
 
@@ -185,7 +184,7 @@ def test_filesystem_access_is_limited_to_approved_workspaces(env):
 def test_no_workspace_configured_means_nothing_can_be_registered(tmp_path):
     url = f"sqlite:///{tmp_path / 'x.db'}"
     upgrade(url)
-    client = TestClient(create_app(Settings(database_url=url)))
+    client = api_client(create_app(Settings(database_url=url)))
     r = client.post(f"{V1}/repositories", json={"name": "x", "path": str(tmp_path)})
     assert r.status_code == 403 and r.json()["error"]["code"] == "no_workspaces"
 
@@ -224,7 +223,7 @@ def test_invalid_input_and_missing_resources(env):
 def test_bearer_token_is_enforced_on_the_server(tmp_path):
     url = f"sqlite:///{tmp_path / 't.db'}"
     upgrade(url)
-    client = TestClient(create_app(Settings(database_url=url, workspaces=(tmp_path,), api_token="s3cret-test-token")))
+    client = api_client(create_app(Settings(database_url=url, workspaces=(tmp_path,), api_token="s3cret-test-token")))
     assert client.get(f"{V1}/health").status_code == 200  # health needs no token and reveals no data
     for headers in [{}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic s3cret-test-token"}]:
         for method, path in [("get", "repositories"), ("post", "scans"), ("get", "recipes"), ("get", "evidence/x")]:
@@ -321,7 +320,7 @@ def test_built_dashboard_is_served_without_shadowing_the_api(tmp_path, monkeypat
     monkeypatch.setattr(app_module, "web_dist", lambda: dist.resolve())
     url = f"sqlite:///{tmp_path / 'w.db'}"
     upgrade(url)
-    client = TestClient(create_app(Settings(database_url=url)))
+    client = api_client(create_app(Settings(database_url=url)))
     home = client.get("/")
     assert home.status_code == 200 and "Kyberlift" in home.text
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
@@ -333,3 +332,14 @@ def test_built_dashboard_is_served_without_shadowing_the_api(tmp_path, monkeypat
     assert client.get(f"{V1}/health").json()["status"] == "ok"
     missing = client.get("/api/v1/nope")
     assert missing.status_code == 404 and missing.json()["error"]["code"] == "not_found"
+
+
+def test_committed_openapi_document_is_current():
+    import subprocess
+    import sys
+
+    from ..conftest import REPO_ROOT
+
+    r = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "export_openapi.py"), "--check"],
+                       capture_output=True, text=True, check=False)  # fmt: skip
+    assert r.returncode == 0, r.stderr

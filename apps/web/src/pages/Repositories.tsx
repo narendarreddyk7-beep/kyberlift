@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, download } from "../api";
+import { NotAllowed, useCan } from "../auth";
 import { Button, Code, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
 
 export function RepositoriesPage() {
@@ -11,6 +12,7 @@ export function RepositoriesPage() {
   const [error, setError] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
+  const isAdmin = useCan("admin");
   const pathProblem = path && !path.startsWith("/") && !/^[A-Za-z]:\\/.test(path) ? "Enter an absolute path." : "";
 
   async function submit(e: FormEvent) {
@@ -30,7 +32,7 @@ export function RepositoriesPage() {
 
   return (
     <Page title="Repositories" lead="A repository is a directory on the machine that runs the API. It must be inside an approved workspace.">
-      <Panel title="Register a local repository">
+      {isAdmin ? <Panel title="Register a local repository">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
           <label className="block text-sm">
             <span className="mb-1 block font-medium">Name</span>
@@ -50,9 +52,11 @@ export function RepositoriesPage() {
             : "No workspace is approved, so nothing can be registered. Set KYBERLIFT_WORKSPACES and restart the API.") : "")}
         </p>
         {error && <div className="mt-3"><ErrorNote error={error} /></div>}
-      </Panel>
+      </Panel> : <p className="mb-6 text-sm text-muted">These are the repositories you have access to. Only an admin can register new ones.</p>}
       <Load state={repos}>
-        {(list) => list.length === 0 ? <Empty title="No repository is registered yet.">Use the form above. The bundled examples are a good first choice.</Empty> : (
+        {(list) => list.length === 0 ? (isAdmin
+          ? <Empty title="No repository is registered yet.">Use the form above. The bundled examples are a good first choice.</Empty>
+          : <Empty title="You have no repository yet.">Ask an admin to give you access to one.</Empty>) : (
           <div className="overflow-x-auto rounded-md border border-line bg-panel">
             <table>
               <thead><tr><Th>Name</Th><Th>Path</Th><Th>Scans</Th><Th>Registered</Th></tr></thead>
@@ -80,6 +84,7 @@ export function RepositoryPage() {
   const scans = useApi(() => api.scans(id), [id]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
+  const canScan = useCan("operator", id);
 
   async function scan() {
     setBusy(true);
@@ -106,7 +111,8 @@ export function RepositoryPage() {
     <Load state={repo}>
       {(r) => (
         <Page title={r.name} lead={<Code>{r.path}</Code>}
-          actions={<Button onClick={scan} disabled={busy}>{busy ? "Scanning…" : "Start a scan"}</Button>}>
+          actions={canScan ? <Button onClick={scan} disabled={busy}>{busy ? "Scanning…" : "Start a scan"}</Button> : undefined}>
+          {!canScan && <div className="mb-4"><NotAllowed need="operator" action="Scanning" /></div>}
           {error && <ErrorNote error={error} />}
           <p className="mb-5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <Link to={`/findings?repository=${r.id}`}>Findings of the latest scan</Link>

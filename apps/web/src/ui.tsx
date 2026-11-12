@@ -85,11 +85,11 @@ export function Loading({ what = "Loading" }: { what?: string }) {
   return <p role="status" className="py-6 text-muted">{what}…</p>;
 }
 
-export function ErrorNote({ error, retry }: { error: ApiError; retry?: () => void }) {
+export function ErrorNote({ error, retry, signInHint = true }: { error: ApiError; retry?: () => void; signInHint?: boolean }) {
   return (
     <div role="alert" className="mb-4 rounded-md border px-4 py-3" style={{ borderColor: "var(--critical)" }}>
       <p className="font-medium">{error.message}</p>
-      {error.status === 401 && <p className="mt-1 text-sm text-muted">Enter the API token under Settings.</p>}
+      {error.status === 401 && signInHint && <p className="mt-1 text-sm text-muted">Sign in again, or enter the API token under Settings.</p>}
       {retry && <div className="mt-2"><Button kind="quiet" onClick={retry}>Try again</Button></div>}
     </div>
   );

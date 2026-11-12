@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError, download } from "../api";
+import { NotAllowed, useCan } from "../auth";
 import type { PullRequest, Verification } from "../types";
 import { Button, Code, Confirm, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
 
 /** Opening a pull request is the only step that writes anywhere outside Kyberlift, so it asks first. */
-export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (pr: PullRequest) => void }) {
+export function PullRequestPanel({ v, onOpened, repositoryId }: { v: Verification; onOpened: (pr: PullRequest) => void; repositoryId?: string }) {
+  const allowed = useCan("operator", repositoryId);
   const pr = v.pull_request;
   if (pr) {
     return (
@@ -18,7 +20,7 @@ export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (
   if (v.status !== "PASSED") {
     return <Panel title="Pull request"><p className="text-sm text-muted">Only a passed verification can become a pull request.</p></Panel>;
   }
-  return <Panel title="Pull request"><OpenPullRequest v={v} onOpened={onOpened} /></Panel>;
+  return <Panel title="Pull request">{allowed ? <OpenPullRequest v={v} onOpened={onOpened} /> : <NotAllowed need="operator" action="Opening a pull request" />}</Panel>;
 }
 
 /** Talks to GitHub only when there is something to open. */
@@ -129,7 +131,7 @@ export function VerificationPage() {
         return (
           <Page title="Verification result" lead={d.summary} actions={<Tag value={v.status} />}>
             <p className="mb-5 text-sm"><Link to={`/migrations/${v.migration_id}`}>Back to the migration and its diff</Link></p>
-            <PullRequestPanel v={v} onOpened={() => state.reload()} />
+            <PullRequestPanel v={v} onOpened={() => state.reload()} repositoryId={v.repository_id} />
             {failed.length > 0 && (
               <Panel title="Failed checks">
                 {failed.map((s) => (

@@ -1,5 +1,5 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api web web-test web-dev dev clean
+.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api web web-test web-dev dev audit benchmark clean
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -7,6 +7,18 @@ setup: ## create the virtualenv and install Kyberlift in editable mode
 
 versions: ## print tool versions
 	@python3 --version; go version; node --version; git --version; docker --version || true
+
+audit: ## committed secrets and known-vulnerable dependencies (Python, npm, Go)
+	$(PY)/python scripts/scan_secrets.py
+	$(PY)/pip-audit --skip-editable --progress-spinner off
+	cd apps/web && npm audit --audit-level=low
+	@GV="$$(command -v govulncheck || echo "$$(go env GOPATH)/bin/govulncheck")"; \
+	if [ -x "$$GV" ]; then cd go/analyzer && "$$GV" ./...; \
+	else echo "govulncheck is not installed, so the Go check was skipped. Install it with: go install golang.org/x/vuln/cmd/govulncheck@latest"; fi
+
+benchmark: ## scanner precision/recall on labelled repositories; fails if docs/benchmark.md is stale
+	$(PY)/python scripts/benchmark.py
+	$(PY)/python scripts/benchmark.py --check
 
 test: test-go test-py
 

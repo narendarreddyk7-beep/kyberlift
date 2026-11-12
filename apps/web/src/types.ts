@@ -51,7 +51,7 @@ export interface PullRequest {
   head_sha: string; state: string; created_at: string; updated_at: string;
 }
 export interface Verification {
-  id: string; migration_id: string; status: string; state: string; executed_at: string; verification: VerificationDoc;
+  id: string; migration_id: string; repository_id?: string; status: string; state: string; executed_at: string; verification: VerificationDoc;
   evidence: { id: string; kind: string; name: string; sha256: string }[]; pull_request: PullRequest | null;
 }
 export interface GitHubStatus { configured: boolean; app_id_set: boolean; private_key_file_set: boolean; webhook_secret_set: boolean }
@@ -87,4 +87,13 @@ export interface AIStatus { provider: string; configured: boolean; model: string
 export interface AIExplanation {
   deterministic: Record<string, unknown>; ai_used: boolean; ai_text: string | null; provider: string | null; model: string | null;
   external: boolean; code_sent: boolean; input_sha256: string | null; warnings: string[]; note: string;
+}
+
+export type Role = "viewer" | "operator" | "admin";
+export interface Me {
+  authenticated: boolean;
+  mode: "local" | "token" | "accounts" | "unknown";
+  name: string;
+  role: Role;
+  repositories: Record<string, Role>; // repository id -> granted role (non-admins)
 }

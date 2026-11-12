@@ -3,10 +3,13 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database, a web dashboard, GitHub pull requests for verified changes and optional AI explanations work. The
-migration planning, patching, verification, API, dashboard and GitHub integration are
-not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
-clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph,
+migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a
+database, accounts with per-repository roles, a web dashboard, GitHub pull requests for verified changes
+and optional AI explanations work. Verifying repositories other than the bundled fixtures needs a
+sandbox that is not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or
+independently audited, and a clean scan does not show that a codebase is free of quantum-vulnerable
+cryptography. Measured detection quality is in `docs/benchmark.md`.
 
 ## What works today
 
@@ -34,6 +37,7 @@ resolved; dot-imports are not resolved); `tls.Config` values built without a com
 cipher suites; SSH, JWT and other libraries; dependencies and vendored code; non-Go languages;
 runtime configuration. Skipped: `vendor`, `node_modules`, `testdata`, `third_party`, directories
 starting with `.` or `_`, symlinks, and files over 1 MiB (configurable).
+`docs/benchmark.md` lists every case the scanner misses in its labelled benchmark.
 
 ## Install
 
@@ -179,11 +183,40 @@ Safety properties, all enforced on the server and covered by tests:
   scan. With no workspace configured, nothing can be registered.
 - Verification requires the plan id from the preview in the request body. A wrong id, or a source
   that changed since the preview, is refused.
-- `KYBERLIFT_API_TOKEN` turns on bearer-token authentication for every route except health.
-  `kyberlift serve` refuses to listen on a non-loopback address without it. There are no user
-  accounts or roles yet (Phase 11).
+- Every route except health, sign-in and the signed GitHub webhook needs an identity: a session
+  from an account (below), or `KYBERLIFT_API_TOKEN` as a bearer token for automation (acts as admin).
+  With neither configured the API runs in local single-user mode, and `kyberlift serve` refuses to
+  listen on a non-loopback address.
+- Requests whose `Host` is not in `KYBERLIFT_ALLOWED_HOSTS` (default: loopback names) are refused,
+  which stops DNS-rebinding attacks. State-changing requests from a browser must carry the
+  `X-Kyberlift-Request` header, which other sites cannot add. Bodies over 2 MB are refused.
 - Scans and verification run inside the request (no background jobs yet), so large repositories
   will make requests slow.
+
+### Accounts and roles
+
+Without accounts, the API is a single-user tool on 127.0.0.1. To share it, create an admin; this
+ends local mode, and from then on everyone signs in on the dashboard.
+
+```bash
+.venv/bin/kyberlift users add alice --role admin        # prompts for a password (12+ characters)
+.venv/bin/kyberlift users add bob --role operator
+.venv/bin/kyberlift users grant bob --repository demo --role operator
+.venv/bin/kyberlift users list
+.venv/bin/kyberlift users disable bob                   # also ends bob's sessions
+```
+
+| Role | Can |
+|---|---|
+| viewer | read scans, findings, reports, plans, verifications and evidence of granted repositories |
+| operator | also scan, preview, approve and verify, ask for AI explanations and open pull requests on repositories where the grant is operator |
+| admin | everything on every repository, register repositories, manage accounts (CLI or `/api/v1/users`) |
+
+A user's effective role on a repository is the lower of their own role and the grant. Repositories
+without a grant are invisible (404, the same answer as for an id that does not exist). Sessions are
+HttpOnly, SameSite=Strict cookies valid for 12 hours; only a hash of the session token is stored.
+Before exposing the API on a network, read `docs/security/security-review.md` (HTTPS,
+`KYBERLIFT_COOKIE_SECURE`, `KYBERLIFT_ALLOWED_HOSTS`, rate limits at a proxy).
 
 ### Web dashboard
 
@@ -254,8 +287,9 @@ packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, cryp
 apps/web/               React + TypeScript + Vite + Tailwind dashboard
 infrastructure/migrations/  Alembic migrations
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
-tests/                  pytest unit and integration tests
-docs/                   architecture decisions, JSON schema
+tests/                  pytest unit and integration tests; tests/benchmark/cases holds the labelled benchmark
+scripts/                label builder, benchmark, secret scan, demo
+docs/                   architecture decisions, security documents, benchmark, JSON schema
 ```
 
 ## Configuration
@@ -267,3 +301,7 @@ built from `go/analyzer` on first use and cached in `~/.cache/kyberlift`.
 
 The scanner reads source files only, does not follow symlinks, and bounds file size and count.
 Fixtures use synthetic data and keys generated at runtime. Do not commit secrets; `.env` is ignored.
+`make audit` checks dependencies for known vulnerabilities (pip-audit, npm audit, govulncheck when
+installed) and tracked files for credentials; CI runs it on every push. The project's own security
+review, with open findings, is `docs/security/security-review.md`. `make benchmark` measures the
+scanner on 36 labelled repositories.

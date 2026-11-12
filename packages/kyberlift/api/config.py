@@ -20,6 +20,11 @@ class Settings:
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     github: GitHubSettings = field(default_factory=GitHubSettings)
     ai: AISettings = field(default_factory=AISettings)
+    # Host names the API answers to (defends a local server against DNS rebinding).
+    allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
+    # Mark the session cookie Secure. Turn on whenever the API is served over HTTPS.
+    cookie_secure: bool = False
+    session_hours: int = 12
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -33,4 +38,8 @@ class Settings:
             cors_origins=tuple(o.strip() for o in origins.split(",") if o.strip()) if origins else cls.cors_origins,
             github=GitHubSettings.from_env(),
             ai=AISettings.from_env(),
+            allowed_hosts=tuple(h.strip() for h in os.environ["KYBERLIFT_ALLOWED_HOSTS"].split(",") if h.strip())
+            if os.environ.get("KYBERLIFT_ALLOWED_HOSTS")
+            else cls.allowed_hosts,
+            cookie_secure=os.environ.get("KYBERLIFT_COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
         )

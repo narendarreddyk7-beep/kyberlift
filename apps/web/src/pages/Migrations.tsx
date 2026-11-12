@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { NotAllowed, useCan } from "../auth";
 import type { Migration } from "../types";
 import { Button, Code, Confirm, Diff, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
 import { WithRepository } from "./pick";
@@ -17,6 +18,7 @@ function Planner({ repositoryId, scanId }: { repositoryId: string; scanId: strin
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<ApiError>();
   const navigate = useNavigate();
+  const canPreview = useCan("operator", repositoryId);
 
   async function preview(recipeId: string) {
     setBusy(recipeId);
@@ -40,7 +42,7 @@ function Planner({ repositoryId, scanId }: { repositoryId: string; scanId: strin
             const items = p.items.filter((i) => i.recipe_id === r.recipe_id);
             const ready = items.filter((i) => i.state === "READY_FOR_REVIEW").length;
             return (
-              <Panel key={r.recipe_id} title={r.name} aside={
+              <Panel key={r.recipe_id} title={r.name} aside={!canPreview ? <NotAllowed need="operator" action="Previewing" /> :
                 <Button onClick={() => preview(r.recipe_id)} disabled={!!busy || ready === 0}
                   title={ready === 0 ? "No finding is ready for this recipe; see the reasons below." : undefined}>
                   {busy === r.recipe_id ? "Preparing preview…" : `Preview the diff for ${ready} finding${ready === 1 ? "" : "s"}`}
@@ -114,6 +116,7 @@ export function PlannerPage() {
 export function MigrationView({ m, onVerify, busy }: { m: Migration; onVerify: () => void; busy: boolean }) {
   const [asking, setAsking] = useState(false);
   const p = m.patch;
+  const allowed = useCan("operator", m.repository_id);
   const canVerify = p.status === "PREPARED" && m.verification_ids.length === 0;
   return (
     <>
@@ -129,7 +132,7 @@ export function MigrationView({ m, onVerify, busy }: { m: Migration; onVerify: (
       {p.status === "FAILED" && <Empty title="No patch was produced because an engine check failed." />}
       {p.applied.length > 0 && (
         <Panel title="Proposed changes" aside={canVerify
-          ? <Button onClick={() => setAsking(true)} disabled={busy}>{busy ? "Verifying…" : "Approve plan and verify"}</Button>
+          ? !allowed ? <NotAllowed need="operator" action="Approving" /> : <Button onClick={() => setAsking(true)} disabled={busy}>{busy ? "Verifying…" : "Approve plan and verify"}</Button>
           : m.verification_ids[0] && <Link to={`/verifications/${m.verification_ids[0]}`}>See verification result</Link>}>
           {p.applied.map((a) => (
             <div key={a.finding_id} className="mb-3 text-sm">

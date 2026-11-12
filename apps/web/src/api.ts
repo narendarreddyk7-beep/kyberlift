@@ -1,5 +1,7 @@
-// Typed client for the Kyberlift API. The optional token lives in sessionStorage only
-// (cleared when the tab closes) and is never written into the page or the URL.
+// Typed client for the Kyberlift API. Accounts use an HttpOnly session cookie that scripts cannot read.
+// The optional API token lives in sessionStorage only (cleared when the tab closes) and is never
+// written into the page or the URL. Every request carries X-Kyberlift-Request, which the server
+// requires for changes: a cross-site page cannot add it without a CORS preflight, which is refused.
 import type * as T from "./types";
 
 export class ApiError extends Error {
@@ -16,14 +18,17 @@ export const setToken = (t: string): void => {
   try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ }
 };
 
+/** Fired when the API answers 401, so the app can show the sign-in page. */
+export const SIGNED_OUT_EVENT = "kyberlift:signed-out";
+
 async function request<R>(path: string, init: RequestInit = {}, text = false): Promise<R> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", "X-Kyberlift-Request": "1" };
   if (init.body) headers["Content-Type"] = "application/json";
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(`/api/v1${path}`, { ...init, headers });
+    res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "same-origin" });
   } catch {
     throw new ApiError(0, "unreachable", "The Kyberlift API is not reachable. Start it with `make api` and reload.");
   }
@@ -34,6 +39,7 @@ async function request<R>(path: string, init: RequestInit = {}, text = false): P
       const body = await res.json();
       if (body?.error?.message) ({ code, message } = body.error);
     } catch { /* not JSON */ }
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
     throw new ApiError(res.status, code, message);
   }
   return (text ? res.text() : res.json()) as Promise<R>;
@@ -46,6 +52,12 @@ const qs = (p: Record<string, string | undefined>) => {
 };
 
 export const api = {
+  me: async (): Promise<T.Me> => {
+    const m = await request<Partial<T.Me> & { authenticated: boolean; mode: T.Me["mode"] }>("/auth/me");
+    return { name: "", role: "viewer", repositories: {}, ...m };
+  },
+  login: (username: string, password: string) => post<{ authenticated: boolean }>("/auth/login", { username, password }),
+  logout: () => post<{ authenticated: boolean }>("/auth/logout", {}),
   health: () => request<{ status: string; version: string; database: string; authentication: string }>("/health"),
   dashboard: () => request<T.Dashboard>("/dashboard"),
   repositories: () => request<T.Repository[]>("/repositories"),

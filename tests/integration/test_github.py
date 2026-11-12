@@ -11,7 +11,6 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi.testclient import TestClient
 from kyberlift.api.app import create_app
 from kyberlift.api.config import Settings
 from kyberlift.api.db import upgrade
@@ -34,7 +33,7 @@ from kyberlift.scanner import scan_path
 from kyberlift.verifier import VerificationStatus, verify_patch
 from kyberlift.verifier.engine import Verification
 
-from ..conftest import EXAMPLES
+from ..conftest import EXAMPLES, api_client
 from ..fake_github import INSTALLATION_TOKEN, FakeGitHub
 
 V1 = "/api/v1"
@@ -255,7 +254,7 @@ def api(tmp_path, keys):
             api_url="https://api.github.test",
         ),
     )
-    client = TestClient(create_app(settings, github_transport=fake.transport()))
+    client = api_client(create_app(settings, github_transport=fake.transport()))
     return client, fake, ws
 
 
@@ -355,7 +354,7 @@ def test_api_closed_without_merge_blocks_the_migration(api):
 def test_api_without_github_configuration(tmp_path):
     url = f"sqlite:///{tmp_path / 'n.db'}"
     upgrade(url)
-    client = TestClient(create_app(Settings(database_url=url)))
+    client = api_client(create_app(Settings(database_url=url)))
     assert client.get(f"{V1}/github/status").json()["configured"] is False
     assert client.get(f"{V1}/github/repositories").json()["error"]["code"] == "github_not_configured"
     r = client.post(f"{V1}/github/webhook", content=b"{}", headers={"X-GitHub-Event": "ping"})

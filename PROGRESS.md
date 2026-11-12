@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 10 complete. Phase 9 live GitHub test still waits for the owner's GitHub App. Next: Phase 11 (security hardening and benchmark).
+Phase 11 complete. Phase 9 live GitHub test still waits for the owner's GitHub App. Next: Phase 12 (documentation, containers, deployment plan, demo).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -37,18 +37,34 @@ Phase 10 complete. Phase 9 live GitHub test still waits for the owner's GitHub A
   code-sharing controls, prompt-injection handling, contradiction checks; `kyberlift explain`,
   `/api/v1/ai/*`, finding-page panel. Also stopped the pull-request panel calling GitHub when it
   has nothing to offer (removed the React act() warnings the owner saw).
+- Phase 11: accounts (scrypt passwords, hashed server-side sessions, HttpOnly SameSite=Strict
+  cookie), viewer/operator/admin roles with per-repository grants enforced on every route
+  (404 for repositories without a grant), admin account endpoints and `kyberlift users
+  add|list|grant|disable|enable|passwd`, Host allow-list (DNS rebinding), required request header
+  on writes (cross-site requests), login throttling, security headers, body size limits with a
+  required Content-Length, `serve` refuses network addresses in local mode; dashboard sign-in,
+  sign-out and role-aware controls; `make audit` (secret scan, pip-audit, npm audit, govulncheck)
+  in CI; 36-repository scanner benchmark with precision/recall (`make benchmark`,
+  docs/benchmark.md); security review (docs/security/security-review.md); OpenAPI document
+  regenerated and kept current by a test.
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–9 pass (latest: 213 Python and 21 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
+  Phases 1–10 pass (latest: 225 Python and 23 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 11–12 (, verifier, API + DB,
-dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
+Phase 12 (documentation, container images, deployment plan, demo script). Open security items are
+listed in docs/security/security-review.md (rate limiting at a proxy, background jobs, sandbox).
 
-## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
+## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- Web: `tsc` clean, 23 Vitest tests pass, production build succeeds; full flow exercised in
-  headless Chrome against a live API with no console errors.
-- `pytest`: 224 passed, 1 skipped after Phase 10 (212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- Web: `tsc` clean, 29 Vitest tests pass, production build succeeds; sign-in, viewer view and
+  sign-out exercised in headless Chromium against a live API with no console errors.
+- Live API (uvicorn) with curl: local mode, accounts created by the CLI, 401 after the first
+  account, 400 for a foreign Host, 403 for a viewer scan and for a write without the header,
+  scan succeeds after an operator grant; the server log contains no password.
+- `make audit`: secret scan 0 findings, pip-audit no known vulnerabilities, npm audit 0;
+  govulncheck not run here (Go module proxy unreachable), CI runs it.
+- `make benchmark`: benchmark set precision 0.97, recall 0.80 (37 TP, 1 FP, 9 FN on 36 repositories).
+- `pytest`: 247 passed, 1 skipped after Phase 11 (224 after Phase 10; 212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -70,7 +86,9 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
   (permissions, rate limits, new token format) is unconfirmed until the owner's live test.
 - Dashboard: no per-finding selection in the planner (a recipe is previewed for all its ready
   findings); long operations show a busy label, not progress; not tested in Safari or Firefox.
-- API: single shared token, no users or roles; scans and verification block the request.
+- API: scans and verification still run inside the request; login throttling is per process
+  and in memory (see the security review for all open items). Accounts are local to Kyberlift
+  (no SSO).
 - No `apply` command: a verified patch is applied by the reviewer (`git apply`) until the GitHub
   pull-request flow (Phase 9) exists.
 - Test generation skips methods, functions with parameters it cannot fill, and server configs
@@ -87,12 +105,9 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-020).
+See docs/architecture-decisions.md (ADR-001 … ADR-021).
 
 ## Next steps
 1. Owner (optional): live GitHub pull-request test (docs/security/github-app.md); live AI test
    with a local model (docs/security/ai-assistant.md).
-2. Phase 11: authentication with accounts and roles, per-repository access, dependency and
-   secret scanning in CI, the 30-example scanner benchmark with precision/recall, a written
-   security review.
-3. Phase 12: README completion, container images, deployment plan, reproducible demo script.
+2. Phase 12: README completion, container images, deployment plan, reproducible demo script.

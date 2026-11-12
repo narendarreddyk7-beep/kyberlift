@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -54,7 +54,7 @@ describe("dashboard", () => {
     mockApi({ "/dashboard": { error: { code: "unauthorized", message: "A valid bearer token is required." } } }, { "/dashboard": 401 });
     at("/dashboard");
     expect(await screen.findByRole("alert")).toHaveTextContent("A valid bearer token is required.");
-    expect(screen.getByText("Enter the API token under Settings.")).toBeInTheDocument();
+    expect(screen.getByText("Sign in again, or enter the API token under Settings.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });
@@ -160,10 +160,10 @@ describe("components", () => {
 });
 
 describe("navigation", () => {
-  it("has a landing page without invented customers or certification claims", () => {
+  it("has a landing page without invented customers or certification claims", async () => {
     mockApi({});
     at("/");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/quantum computer could break/);
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(/quantum computer could break/);
     const text = document.body.textContent ?? "";
     expect(text).toMatch(/not certified or validated/);
     expect(text).not.toMatch(/trusted by|testimonial|customers|% faster|quantum-proof/i);
@@ -243,5 +243,77 @@ describe("AI explanation panel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ask AI to explain this finding" }));
     await waitFor(() => expect(calls.filter((c) => c.url.includes("/ai/explain"))).toHaveLength(2));
     expect(JSON.parse(String(calls.filter((c) => c.url.includes("/ai/explain"))[1].init?.body)).include_code).toBe(true);
+  });
+});
+
+describe("accounts", () => {
+  const signedIn = (role: string, repositories: Record<string, string> = {}) =>
+    ({ authenticated: true, mode: "accounts", name: "vera", role, repositories });
+  const REPO = { id: "r1", name: "demo", path: "/w/demo", created_at: "2026-01-01T00:00:00Z", scan_count: 0, last_scan_id: null };
+
+  it("marks every request so the server can refuse cross-site writes", async () => {
+    const calls = mockApi({ "/repositories": [] });
+    await api.repositories();
+    expect((calls[0].init?.headers as Record<string, string>)["X-Kyberlift-Request"]).toBe("1");
+    expect(calls[0].init?.credentials).toBe("same-origin");
+  });
+
+  it("asks for a sign-in when the server uses accounts, then shows the app", async () => {
+    let me: unknown = { authenticated: false, mode: "accounts" };
+    const calls = mockApi({
+      "/auth/me": () => me,
+      "/auth/login": () => { me = signedIn("admin"); return { authenticated: true }; },
+      "/dashboard": EMPTY_DASH,
+    });
+    at("/dashboard");
+    expect(await screen.findByRole("heading", { name: "Sign in to Kyberlift" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Username"), "vera");
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse battery");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("No repository is registered yet.")).toBeInTheDocument();
+    const login = calls.find((c) => c.url.endsWith("/auth/login"))!;
+    expect(JSON.parse(login.init!.body as string)).toEqual({ username: "vera", password: "correct horse battery" });
+    expect(screen.getByText(/Signed in as/)).toHaveTextContent("Signed in as vera (admin)");
+  });
+
+  it("shows the server's reason when the sign-in is refused", async () => {
+    mockApi({
+      "/auth/me": { authenticated: false, mode: "accounts" },
+      "/auth/login": { error: { code: "invalid_credentials", message: "The username or password is wrong, or the account is disabled." } },
+    }, { "/auth/login": 401 });
+    at("/dashboard");
+    await userEvent.type(await screen.findByLabelText("Username"), "vera");
+    await userEvent.type(screen.getByLabelText("Password"), "wrong");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The username or password is wrong");
+    expect(screen.queryByText(/enter the API token/)).not.toBeInTheDocument();
+  });
+
+  it("hides controls a viewer cannot use", async () => {
+    mockApi({ "/auth/me": signedIn("viewer", { r1: "viewer" }), "/repositories": [REPO], "/repositories/r1": REPO, "/scans": [] });
+    at("/repositories");
+    expect(await screen.findByText(/Only an admin can register new ones/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Register repository" })).not.toBeInTheDocument();
+    cleanup();
+    at("/repositories/r1");
+    expect(await screen.findByRole("heading", { name: "demo" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start a scan" })).not.toBeInTheDocument();
+    expect(screen.getByText(/needs the operator role on this repository/)).toBeInTheDocument();
+  });
+
+  it("offers a scan to an operator of that repository", async () => {
+    mockApi({ "/auth/me": signedIn("operator", { r1: "operator" }), "/repositories/r1": REPO, "/scans": [] });
+    at("/repositories/r1");
+    expect(await screen.findByRole("button", { name: "Start a scan" })).toBeInTheDocument();
+  });
+
+  it("signs out", async () => {
+    let me: unknown = signedIn("operator");
+    const calls = mockApi({ "/auth/me": () => me, "/auth/logout": () => { me = { authenticated: false, mode: "accounts" }; return {}; }, "/dashboard": EMPTY_DASH });
+    at("/dashboard");
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in to Kyberlift" })).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith("/auth/logout") && c.init?.method === "POST")).toBe(true);
   });
 });

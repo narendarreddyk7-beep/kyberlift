@@ -6,7 +6,6 @@ import shutil
 import httpx
 import kyberlift.ai_assistant.assistant as assistant_module
 import pytest
-from fastapi.testclient import TestClient
 from kyberlift.ai_assistant import (
     AIConfigError,
     AISettings,
@@ -25,7 +24,7 @@ from kyberlift.migration_planner import build_plan
 from kyberlift.scanner import scan_path
 from typer.testing import CliRunner
 
-from ..conftest import EXAMPLES
+from ..conftest import EXAMPLES, api_client
 
 KEY = "sk-test-very-secret-key-123"
 ECDH = next(f for f in scan_path(EXAMPLES / "classical-ecdh").findings if f.source_evidence.rule_id == "go-ecdh-curve")
@@ -201,7 +200,7 @@ def test_api_ai_endpoints(tmp_path):
     upgrade(url)
     rec = Recorder()
     settings = Settings(database_url=url, workspaces=(ws.resolve(),), ai=LOCAL)
-    client = TestClient(create_app(settings, ai_transport=httpx.MockTransport(rec)))
+    client = api_client(create_app(settings, ai_transport=httpx.MockTransport(rec)))
     assert client.get("/api/v1/ai/status").json()["configured"] is True
     rid = client.post("/api/v1/repositories", json={"name": "e", "path": str(ws / "classical-ecdh")}).json()["id"]
     sid = client.post("/api/v1/scans", json={"repository_id": rid}).json()["id"]
@@ -213,7 +212,7 @@ def test_api_ai_endpoints(tmp_path):
 
     url2 = f"sqlite:///{tmp_path / 'b.db'}"
     upgrade(url2)
-    off = TestClient(create_app(Settings(database_url=url2, workspaces=(ws.resolve(),))))
+    off = api_client(create_app(Settings(database_url=url2, workspaces=(ws.resolve(),))))
     rid2 = off.post("/api/v1/repositories", json={"name": "e", "path": str(ws / "classical-ecdh")}).json()["id"]
     sid2 = off.post("/api/v1/scans", json={"repository_id": rid2}).json()["id"]
     res = off.post("/api/v1/ai/explain", json={"scan_id": sid2, "finding_id": fid}).json()

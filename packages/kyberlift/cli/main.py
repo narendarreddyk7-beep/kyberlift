@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import ValidationError
@@ -431,6 +431,13 @@ def explain(
     typer.echo(f"AI used: {out.ai_used}; external service: {out.external}; source code sent: {out.code_sent}")
 
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from kyberlift.api.models import User
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
 github_app = typer.Typer(help="GitHub App integration (pull requests for verified migrations).", no_args_is_help=True)
 app.add_typer(github_app, name="github")
 
@@ -521,11 +528,188 @@ def serve(
     """Run the HTTP API (settings come from KYBERLIFT_* environment variables)."""
     import uvicorn
 
+    from kyberlift.api.auth import accounts_exist
     from kyberlift.api.config import Settings
+    from kyberlift.api.db import make_engine, make_session_factory, upgrade
 
-    if host not in {"127.0.0.1", "localhost", "::1"} and not Settings.from_env().api_token:
-        raise _fail("Refusing to listen on a non-loopback address without KYBERLIFT_API_TOKEN.", EXIT_USAGE)
+    settings = Settings.from_env()
+    if host not in LOOPBACK:
+        upgrade(settings.database_url)
+        with make_session_factory(make_engine(settings.database_url))() as db:
+            has_accounts = accounts_exist(db)
+        if not settings.api_token and not has_accounts:
+            raise _fail(
+                "Refusing to listen on a non-loopback address in local single-user mode. "
+                "Create an admin first (kyberlift users add NAME --role admin) or set KYBERLIFT_API_TOKEN.",
+                EXIT_USAGE,
+            )
+        if set(settings.allowed_hosts) <= LOOPBACK:
+            typer.echo(
+                "warning: KYBERLIFT_ALLOWED_HOSTS only lists loopback names, so requests that use this "
+                "machine's network name or address will be refused with host_not_allowed.",
+                err=True,
+            )
+        if not settings.cookie_secure:
+            typer.echo(
+                "warning: KYBERLIFT_COOKIE_SECURE is off. Serve over HTTPS (for example behind a reverse proxy) "
+                "and set it to true, or session cookies can be read on the network.",
+                err=True,
+            )
     uvicorn.run("kyberlift.api.app:create_app", factory=True, host=host, port=port)
+
+
+# ---- accounts ------------------------------------------------------------------------------
+
+users_app = typer.Typer(help="Accounts and per-repository access for the API and dashboard.", no_args_is_help=True)
+app.add_typer(users_app, name="users")
+
+
+def _db() -> Session:
+    from kyberlift.api.config import Settings
+    from kyberlift.api.db import make_engine, make_session_factory, upgrade
+
+    url = Settings.from_env().database_url
+    upgrade(url)  # idempotent; makes sure the account tables exist
+    return make_session_factory(make_engine(url))()
+
+
+def _read_password(from_stdin: bool) -> str:
+    import sys
+
+    if from_stdin:
+        return sys.stdin.readline().rstrip("\n")
+    return str(typer.prompt("Password (at least 12 characters)", hide_input=True, confirmation_prompt=True))
+
+
+def _user_or_fail(db: Session, username: str) -> User:
+    from kyberlift.api.auth import find_user
+
+    user = find_user(db, username)
+    if user is None:
+        raise _fail(f"No user named {username!r}.", EXIT_USAGE)
+    return user
+
+
+def _audit(db: Session, action: str, entity_id: str, **detail: object) -> None:
+    from kyberlift.api.models import AuditEvent
+
+    db.add(AuditEvent(actor="cli", action=action, entity_type="user", entity_id=entity_id, detail=detail))
+
+
+@users_app.command("add")
+def users_add(
+    username: Annotated[str, typer.Argument(help="Lowercase letters, digits, '.', '_' or '-'.")],
+    role: Annotated[str, typer.Option(help="viewer, operator or admin. The first account must be admin.")] = "viewer",
+    password_stdin: Annotated[bool, typer.Option(help="Read the password from standard input.")] = False,
+) -> None:
+    """Create an account. Creating the first one ends local single-user mode."""
+    from kyberlift.api.auth import Role, create_user
+
+    try:
+        parsed = Role.parse(role)
+    except ValueError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    with _db() as db:
+        try:
+            user = create_user(db, username, _read_password(password_stdin), parsed)
+        except ValueError as exc:
+            raise _fail(str(exc), EXIT_USAGE) from exc
+        _audit(db, "user.created", user.id, username=user.username, role=user.role)
+        db.commit()
+        typer.echo(f"Created {user.username} ({user.role}).")
+
+
+@users_app.command("list")
+def users_list() -> None:
+    """List accounts and their repository grants."""
+    from sqlalchemy import select
+
+    from kyberlift.api.auth import user_out
+    from kyberlift.api.models import Repository, User
+
+    with _db() as db:
+        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
+        rows = db.scalars(select(User).order_by(User.username)).all()
+        if not rows:
+            typer.echo("No accounts. The API runs in local single-user mode (loopback only).")
+        for u in rows:
+            out = user_out(db, u)
+            grants = ", ".join(f"{names.get(k, k)}={v}" for k, v in out["grants"].items()) or "-"  # type: ignore[attr-defined]
+            typer.echo(f"{u.username}  {u.role}{'  DISABLED' if u.disabled else ''}  grants: {grants}")
+
+
+@users_app.command("grant")
+def users_grant(
+    username: Annotated[str, typer.Argument()],
+    repository: Annotated[str, typer.Option(help="Repository id or name, as shown by the dashboard.")],
+    role: Annotated[str, typer.Option(help="viewer, operator, or none to remove access.")],
+) -> None:
+    """Give a user access to one repository (admins already have access to all)."""
+    from sqlalchemy import or_, select
+
+    from kyberlift.api.auth import Role, grant
+    from kyberlift.api.models import Repository
+
+    with _db() as db:
+        user = _user_or_fail(db, username)
+        repos = db.scalars(
+            select(Repository).where(or_(Repository.id == repository, Repository.name == repository))
+        ).all()
+        if len(repos) != 1:
+            raise _fail(f"{'No' if not repos else 'More than one'} repository matches {repository!r}.", EXIT_USAGE)
+        try:
+            parsed = None if role.lower() == "none" else Role.parse(role)
+            grant(db, user, repos[0].id, parsed)
+        except ValueError as exc:
+            raise _fail(str(exc), EXIT_USAGE) from exc
+        _audit(db, "user.grant", user.id, repository_id=repos[0].id, role=None if parsed is None else parsed.label)
+        db.commit()
+        typer.echo(f"{user.username} on {repos[0].name}: {role.lower()}")
+
+
+@users_app.command("disable")
+def users_disable(username: Annotated[str, typer.Argument()]) -> None:
+    """Disable an account and end its sessions immediately."""
+    from kyberlift.api.auth import set_disabled
+
+    with _db() as db:
+        user = _user_or_fail(db, username)
+        set_disabled(db, user, True)
+        _audit(db, "user.disabled", user.id)
+        db.commit()
+        typer.echo(f"Disabled {user.username}.")
+
+
+@users_app.command("enable")
+def users_enable(username: Annotated[str, typer.Argument()]) -> None:
+    """Re-enable a disabled account."""
+    from kyberlift.api.auth import set_disabled
+
+    with _db() as db:
+        user = _user_or_fail(db, username)
+        set_disabled(db, user, False)
+        _audit(db, "user.enabled", user.id)
+        db.commit()
+        typer.echo(f"Enabled {user.username}.")
+
+
+@users_app.command("passwd")
+def users_passwd(
+    username: Annotated[str, typer.Argument()],
+    password_stdin: Annotated[bool, typer.Option(help="Read the password from standard input.")] = False,
+) -> None:
+    """Set a new password. The user's existing sessions end."""
+    from kyberlift.api.auth import set_password
+
+    with _db() as db:
+        user = _user_or_fail(db, username)
+        try:
+            set_password(db, user, _read_password(password_stdin))
+        except ValueError as exc:
+            raise _fail(str(exc), EXIT_USAGE) from exc
+        _audit(db, "user.password_changed", user.id)
+        db.commit()
+        typer.echo(f"Password changed for {user.username}; their sessions were ended.")
 
 
 @app.command()

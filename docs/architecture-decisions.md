@@ -245,3 +245,27 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Prompt-injection defence: per-request random delimiter, removal of any forged delimiter,
   control/bidi stripping, explicit data-not-instructions system prompt, no tools, text-only rendering,
   and a post-hoc contradiction check against the deterministic purpose. Documented as a heuristic.
+
+## ADR-021 — Accounts, roles and request protections (Phase 11)
+* Accounts live in the API's own database (users, sessions, repository_access; migration 0003).
+  No external identity provider: Kyberlift is self-hosted and often runs on one laptop. An OIDC
+  front end can be added later without changing the role model.
+* Three ordered roles. Non-admins act only on repositories they were granted, with the lower of
+  their role and the grant, so a viewer with an operator grant stays a viewer. Admin grants do not
+  exist; promoting the user is explicit.
+* Missing access answers 404, identical to a missing record, so ids cannot be probed.
+* Passwords: scrypt from the Python standard library (no new dependency), N=2^14, r=8, p=5,
+  OWASP's 16 MiB equivalent of its N=2^17, r=8, p=1 minimum. Minimum length 12, no composition rules.
+* Sessions: 32 random bytes in an HttpOnly, SameSite=Strict cookie; only SHA-256 of the value is
+  stored, so a database leak does not yield live sessions. Disabling a user or changing a password
+  ends their sessions.
+* Cross-site request protection by a required custom header rather than tokens in forms: the
+  dashboard is a single-page app on the same origin, and a custom header cannot be sent cross-site
+  without a CORS preflight that the server refuses.
+* Host allow-list instead of relying on loopback binding alone, because DNS rebinding reaches
+  loopback services through the browser.
+* Local single-user mode is kept for the first-run experience; it ends when the first account
+  (which must be an admin) is created, and `serve` refuses network addresses while in it.
+* Scanner quality is measured on a separate benchmark set written after the scanner, scored on
+  exact file, line and rule. The published counts are checked by the test suite so they cannot
+  drift from the code.

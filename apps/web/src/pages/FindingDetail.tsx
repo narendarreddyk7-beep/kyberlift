@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { NotAllowed, useCan } from "../auth";
 import type { AIExplanation } from "../types";
 import { Button, Code, ErrorNote, Load, Page, Panel, Tag, useApi } from "../ui";
 
 /** Optional AI explanation. Shown as plain text, clearly separated from the authoritative assessment. */
-export function AIPanel({ scanId, findingId }: { scanId: string; findingId: string }) {
+export function AIPanel({ scanId, findingId, repositoryId }: { scanId: string; findingId: string; repositoryId?: string }) {
+  const allowed = useCan("operator", repositoryId);
   const status = useApi(api.aiStatus);
   const [includeCode, setIncludeCode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -26,7 +28,7 @@ export function AIPanel({ scanId, findingId }: { scanId: string; findingId: stri
     <Panel title="AI explanation (optional)">
       {error && <ErrorNote error={error} />}
       <Load state={status}>
-        {(s) => !s.configured ? (
+        {(s) => !allowed ? <NotAllowed need="operator" action="Asking for an AI explanation" /> : !s.configured ? (
           <p className="text-sm text-muted">
             AI is off, so nothing from this repository is sent anywhere. The assessment above is complete without it.
             {s.problems.length > 0 && <> Configuration problem: {s.problems.join(" ")}</>}
@@ -118,7 +120,7 @@ export default function FindingDetailPage() {
             </Panel>
           </div>
 
-          <AIPanel scanId={scanId} findingId={findingId} />
+          <AIPanel scanId={scanId} findingId={findingId} repositoryId={repository_id} />
 
           <Panel title="Migration options">
             {plan_items.map((p) => (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { NavLink, Route, Routes } from "react-router-dom";
+import { NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, SessionBox, SignIn, useAuth } from "./auth";
 import DashboardPage from "./pages/Dashboard";
 import FindingDetailPage from "./pages/FindingDetail";
 import FindingsPage from "./pages/Findings";
@@ -18,6 +19,12 @@ const NAV: [string, string][] = [
 ];
 
 export default function App() {
+  return <AuthProvider><Shell /></AuthProvider>;
+}
+
+function Shell() {
+  const { me } = useAuth();
+  const { pathname } = useLocation();
   const [light, setLight] = useState(() => {
     try { return localStorage.getItem("kyberlift.theme") === "light"; } catch { return false; }
   });
@@ -25,6 +32,8 @@ export default function App() {
     document.documentElement.classList.toggle("light", light);
     try { localStorage.setItem("kyberlift.theme", light ? "light" : "dark"); } catch { /* ignore */ }
   }, [light]);
+
+  if (!me.authenticated && pathname !== "/") return <SignIn />;
 
   return (
     <div className="min-h-screen md:flex">
@@ -44,7 +53,8 @@ export default function App() {
             </li>
           ))}
         </ul>
-        <div className="hidden px-5 pb-5 md:absolute md:bottom-0 md:block">
+        <div className="space-y-3 px-5 pb-5 md:absolute md:bottom-0">
+          <SessionBox />
           <button type="button" onClick={() => setLight(!light)} className="text-sm text-muted underline underline-offset-4 hover:text-text">
             Use {light ? "dark" : "light"} theme
           </button>
