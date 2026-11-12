@@ -6,6 +6,7 @@ import { api, ApiError, setToken } from "../api";
 import App from "../App";
 import { FindingsTable } from "../pages/Findings";
 import { GraphView } from "../pages/Graph";
+import { AIPanel } from "../pages/FindingDetail";
 import { MigrationView } from "../pages/Migrations";
 import { PullRequestPanel } from "../pages/Verifications";
 import type { Verification } from "../types";
@@ -203,16 +204,44 @@ describe("pull request panel", () => {
     const sent = calls.find((c) => c.url.includes("pull-request"))!;
     expect(JSON.parse(String(sent.init?.body))).toEqual({ verification_id: "ver-1", github_repository: "octo/demo", approve: true, draft: false });
   });
-  it("offers nothing for a verification that did not pass", () => {
-    mockApi({ "/github/status": { configured: true } });
+  it("offers nothing for a verification that did not pass, without calling GitHub", () => {
+    const calls = mockApi({ "/github/status": { configured: true } });
     render(<MemoryRouter><PullRequestPanel v={ver({ status: "FAILED" })} onOpened={vi.fn()} /></MemoryRouter>);
     expect(screen.getByText("Only a passed verification can become a pull request.")).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
   });
   it("links to an existing pull request instead of offering another", () => {
-    mockApi({ "/github/status": { configured: true } });
+    const calls = mockApi({ "/github/status": { configured: true } });
     const pr = { id: "p", github_repository: "octo/demo", number: 7, url: "https://github.com/octo/demo/pull/7", branch: "kyberlift/x", base_branch: "main", head_sha: "a", state: "MERGED", created_at: "", updated_at: "" };
     render(<MemoryRouter><PullRequestPanel v={ver({ pull_request: pr })} onOpened={vi.fn()} /></MemoryRouter>);
     expect(screen.getByRole("link", { name: "octo/demo #7" })).toHaveAttribute("href", pr.url);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("AI explanation panel", () => {
+  it("says AI is off and sends nothing when it is not configured", async () => {
+    const calls = mockApi({ "/ai/status": { provider: "none", configured: false, model: null, external: false, allow_code_to_external: false, problems: [] } });
+    render(<AIPanel scanId="s" findingId="f" />);
+    expect(await screen.findByText(/AI is off, so nothing from this repository is sent anywhere/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(calls.every((c) => !c.url.includes("/ai/explain"))).toBe(true);
+  });
+  it("sends code only when ticked, shows text as text, and shows warnings", async () => {
+    const calls = mockApi({
+      "/ai/status": { provider: "anthropic", configured: true, model: "m", external: true, allow_code_to_external: false, problems: [] },
+      "/ai/explain": { deterministic: {}, ai_used: true, ai_text: "<b>not markup</b> Swap ECDH for SLH-DSA.", provider: "anthropic", model: "m", external: true, code_sent: false, input_sha256: "x", warnings: ["The AI text suggests a signature scheme for key establishment."], note: "Advisory only." },
+    });
+    const { container } = render(<AIPanel scanId="s" findingId="f" />);
+    expect(await screen.findByText(/Code is never sent to it/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Ask AI to explain this finding" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("signature scheme for key establishment");
+    expect(container.querySelector("b")).toBeNull();
+    expect(JSON.parse(String(calls.find((c) => c.url.includes("/ai/explain"))!.init?.body)).include_code).toBe(false);
+    await userEvent.click(screen.getByLabelText("Include the code excerpt"));
+    await userEvent.click(screen.getByRole("button", { name: "Ask AI to explain this finding" }));
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/ai/explain"))).toHaveLength(2));
+    expect(JSON.parse(String(calls.filter((c) => c.url.includes("/ai/explain"))[1].init?.body)).include_code).toBe(true);
   });
 });

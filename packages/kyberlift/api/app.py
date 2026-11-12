@@ -37,7 +37,9 @@ def _error(status: int, code: str, message: str, details: object = None) -> JSON
     return JSONResponse(body, status_code=status)
 
 
-def create_app(settings: Settings | None = None, github_transport: object | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, github_transport: object | None = None, ai_transport: object | None = None
+) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
@@ -115,7 +117,7 @@ def create_app(settings: Settings | None = None, github_transport: object | None
 
     from kyberlift.api.routes import build_router
 
-    app.include_router(build_router(settings, session, actor, github_transport), prefix="/api/v1")
+    app.include_router(build_router(settings, session, actor, github_transport, ai_transport), prefix="/api/v1")
 
     from kyberlift.api.github_webhook import build_webhook_router
 

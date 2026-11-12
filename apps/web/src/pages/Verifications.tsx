@@ -6,6 +6,23 @@ import { Button, Code, Confirm, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th
 
 /** Opening a pull request is the only step that writes anywhere outside Kyberlift, so it asks first. */
 export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (pr: PullRequest) => void }) {
+  const pr = v.pull_request;
+  if (pr) {
+    return (
+      <Panel title="Pull request" aside={<Tag value={pr.state === "OPEN" ? "PREPARED" : pr.state === "MERGED" ? "PASSED" : pr.state === "APPROVED" ? "VERIFIED" : "BLOCKED"} />}>
+        <p className="text-sm"><a href={pr.url} rel="noreferrer" target="_blank">{pr.github_repository} #{pr.number}</a> on branch <Code>{pr.branch}</Code>, into <Code>{pr.base_branch}</Code>.</p>
+        <p className="mt-2 text-sm text-muted">State on GitHub: {pr.state.toLowerCase()}. Kyberlift records reviews and merges reported by GitHub; it never merges itself.</p>
+      </Panel>
+    );
+  }
+  if (v.status !== "PASSED") {
+    return <Panel title="Pull request"><p className="text-sm text-muted">Only a passed verification can become a pull request.</p></Panel>;
+  }
+  return <Panel title="Pull request"><OpenPullRequest v={v} onOpened={onOpened} /></Panel>;
+}
+
+/** Talks to GitHub only when there is something to open. */
+function OpenPullRequest({ v, onOpened }: { v: Verification; onOpened: (pr: PullRequest) => void }) {
   const status = useApi(api.githubStatus);
   const [repos, setRepos] = useState<string[]>();
   const [repo, setRepo] = useState("");
@@ -13,7 +30,6 @@ export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
-  const pr = v.pull_request;
 
   async function loadRepos() {
     setError(undefined);
@@ -38,19 +54,8 @@ export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (
     }
   }
 
-  if (pr) {
-    return (
-      <Panel title="Pull request" aside={<Tag value={pr.state === "OPEN" ? "PREPARED" : pr.state === "MERGED" ? "PASSED" : pr.state === "APPROVED" ? "VERIFIED" : "BLOCKED"} />}>
-        <p className="text-sm"><a href={pr.url} rel="noreferrer" target="_blank">{pr.github_repository} #{pr.number}</a> on branch <Code>{pr.branch}</Code>, into <Code>{pr.base_branch}</Code>.</p>
-        <p className="mt-2 text-sm text-muted">State on GitHub: {pr.state.toLowerCase()}. Kyberlift records reviews and merges reported by GitHub; it never merges itself.</p>
-      </Panel>
-    );
-  }
-  if (v.status !== "PASSED") {
-    return <Panel title="Pull request"><p className="text-sm text-muted">Only a passed verification can become a pull request.</p></Panel>;
-  }
   return (
-    <Panel title="Pull request">
+    <>
       {asking && (
         <Confirm title={`Open a pull request on ${repo}?`} action="Open pull request" onCancel={() => setAsking(false)} onConfirm={open}
           body={<>
@@ -80,7 +85,7 @@ export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (
           </div>
         )}
       </Load>
-    </Panel>
+    </>
   );
 }
 

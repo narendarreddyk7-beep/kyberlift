@@ -1,6 +1,62 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api";
-import { Code, Load, Page, Panel, Tag, useApi } from "../ui";
+import { api, ApiError } from "../api";
+import type { AIExplanation } from "../types";
+import { Button, Code, ErrorNote, Load, Page, Panel, Tag, useApi } from "../ui";
+
+/** Optional AI explanation. Shown as plain text, clearly separated from the authoritative assessment. */
+export function AIPanel({ scanId, findingId }: { scanId: string; findingId: string }) {
+  const status = useApi(api.aiStatus);
+  const [includeCode, setIncludeCode] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<AIExplanation>();
+  const [error, setError] = useState<ApiError>();
+  async function ask() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      setResult(await api.explain(scanId, findingId, includeCode));
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Panel title="AI explanation (optional)">
+      {error && <ErrorNote error={error} />}
+      <Load state={status}>
+        {(s) => !s.configured ? (
+          <p className="text-sm text-muted">
+            AI is off, so nothing from this repository is sent anywhere. The assessment above is complete without it.
+            {s.problems.length > 0 && <> Configuration problem: {s.problems.join(" ")}</>}
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-4">
+              <Button kind="quiet" onClick={ask} disabled={busy}>{busy ? "Asking…" : "Ask AI to explain this finding"}</Button>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={includeCode} onChange={(e) => setIncludeCode(e.target.checked)} />
+                Include the code excerpt
+              </label>
+            </div>
+            <p className="mt-2 text-sm text-muted">
+              Model <Code>{s.model}</Code> via {s.provider}, {s.external ? "an external service" : "running on this machine"}.
+              {s.external && !s.allow_code_to_external && " Code is never sent to it: only the finding's metadata is."}
+            </p>
+            {result && (
+              <div className="mt-4 border-t border-line pt-4">
+                {result.ai_text ? <p className="whitespace-pre-wrap text-sm">{result.ai_text}</p> : <p className="text-sm text-muted">{result.note}</p>}
+                {result.warnings.map((w) => <p key={w} role="alert" className="mt-2 text-sm" style={{ color: "var(--high)" }}>{w}</p>)}
+                {result.ai_text && <p className="mt-3 text-xs text-muted">{result.note} Source code sent: {result.code_sent ? "yes" : "no"}.</p>}
+              </div>
+            )}
+          </>
+        )}
+      </Load>
+    </Panel>
+  );
+}
 
 export default function FindingDetailPage() {
   const { scanId = "", findingId = "" } = useParams();
@@ -61,6 +117,8 @@ export default function FindingDetailPage() {
               ) : <p className="text-sm text-muted">No standard applies to this finding.</p>}
             </Panel>
           </div>
+
+          <AIPanel scanId={scanId} findingId={findingId} />
 
           <Panel title="Migration options">
             {plan_items.map((p) => (

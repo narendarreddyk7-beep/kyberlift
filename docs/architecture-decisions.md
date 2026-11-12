@@ -229,3 +229,19 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   token router. Events update only Kyberlift's own records (APPROVED, MERGED, BLOCKED on close).
 * Tests run against an in-memory GitHub (`tests/fake_github.py`) that validates the JWT and token
   usage and records every call; a helper asserts no merge, protection or branch endpoint is used.
+
+## ADR-020 — AI assistant (Phase 10)
+* Provider-neutral interface with one method, `complete(system, user) -> text`. Two adapters cover
+  most options without SDK dependencies: OpenAI-compatible `/chat/completions` (OpenAI, Ollama,
+  LM Studio, llama.cpp, vLLM; Ollama's docs confirm the endpoint at `http://localhost:11434/v1/`)
+  and Anthropic `/v1/messages` with `x-api-key` and `anthropic-version: 2023-06-01` (Anthropic API
+  docs). Plain httpx keeps the request visible and testable.
+* No default model and no model names in code: a hard-coded model would go stale and would be a
+  choice the operator did not make.
+* The AI layer only produces text. Deterministic analysis is computed first, returned alongside,
+  and never modified. There is no LLM patch generation (section 10.3 is satisfied by not offering it).
+* Local versus external is decided by the URL host being loopback. Code to external providers
+  needs an operator flag and a per-request choice.
+* Prompt-injection defence: per-request random delimiter, removal of any forged delimiter,
+  control/bidi stripping, explicit data-not-instructions system prompt, no tools, text-only rendering,
+  and a post-hoc contradiction check against the deterministic purpose. Documented as a heuristic.

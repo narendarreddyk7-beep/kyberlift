@@ -83,3 +83,8 @@ export interface MigrationSummary {
   changes: number; latest_verification: { id: string; status: string } | null;
 }
 export interface VerificationSummary { id: string; migration_id: string; status: string; executed_at: string; summary: string; recipe_id: string }
+export interface AIStatus { provider: string; configured: boolean; model: string | null; external: boolean; allow_code_to_external: boolean; problems: string[] }
+export interface AIExplanation {
+  deterministic: Record<string, unknown>; ai_used: boolean; ai_text: string | null; provider: string | null; model: string | null;
+  external: boolean; code_sent: boolean; input_sha256: string | null; warnings: string[]; note: string;
+}

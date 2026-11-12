@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 9 implemented and tested against a fake GitHub; live test BLOCKED on the owner's GitHub App. Next: Phase 10 (AI explanations).
+Phase 10 complete. Phase 9 live GitHub test still waits for the owner's GitHub App. Next: Phase 11 (security hardening and benchmark).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -33,18 +33,22 @@ Phase 9 implemented and tested against a fake GitHub; live test BLOCKED on the o
   verifications (hash-checked against the default branch, new branch only, never merges),
   PR description, signature-checked webhooks, pull_requests table (migration 0002),
   `kyberlift github status|pr`, dashboard panel with confirmation, setup guide.
+- Phase 10: optional AI explanations (off by default; OpenAI-compatible and Anthropic providers),
+  code-sharing controls, prompt-injection handling, contradiction checks; `kyberlift explain`,
+  `/api/v1/ai/*`, finding-page panel. Also stopped the pull-request panel calling GitHub when it
+  has nothing to offer (removed the React act() warnings the owner saw).
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–8 pass (68, 97, 124, 147, 172, 180, 191 and 194 tests, 17 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
+  Phases 1–9 pass (latest: 213 Python and 21 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 10–12 (, verifier, API + DB,
+Phases 11–12 (, verifier, API + DB,
 dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
 
 ## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- Web: `tsc` clean, 21 Vitest tests pass, production build succeeds; full flow exercised in
+- Web: `tsc` clean, 23 Vitest tests pass, production build succeeds; full flow exercised in
   headless Chrome against a live API with no console errors.
-- `pytest`: 212 passed, 1 skipped after Phase 9 (193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 224 passed, 1 skipped after Phase 10 (212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -60,6 +64,8 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
   designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
 - API: tested with SQLite only. PostgreSQL through docker compose is configured but not run
   (no Docker daemon in the build environment). No API container image yet.
+- AI: never run against a real model. Tests use recorded request/response shapes from the
+  providers' documentation; real behaviour depends on the model the operator chooses.
 - GitHub: never run against real GitHub. All tests use the in-memory fake; real behaviour
   (permissions, rate limits, new token format) is unconfirmed until the owner's live test.
 - Dashboard: no per-finding selection in the planner (a recipe is previewed for all its ready
@@ -81,10 +87,12 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-019).
+See docs/architecture-decisions.md (ADR-001 … ADR-020).
 
 ## Next steps
-1. Owner: create the GitHub App and test repository (docs/security/github-app.md), then run the
-   live pull-request test. Report the result so it can be recorded here.
-2. Phase 10: provider-neutral AI interface with a no-AI default, prompt-injection handling.
-3. Phase 11: accounts/roles, 30-example benchmark, security review. Phase 12: docs, containers.
+1. Owner (optional): live GitHub pull-request test (docs/security/github-app.md); live AI test
+   with a local model (docs/security/ai-assistant.md).
+2. Phase 11: authentication with accounts and roles, per-repository access, dependency and
+   secret scanning in CI, the 30-example scanner benchmark with precision/recall, a written
+   security review.
+3. Phase 12: README completion, container images, deployment plan, reproducible demo script.

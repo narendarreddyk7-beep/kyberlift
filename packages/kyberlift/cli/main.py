@@ -390,6 +390,47 @@ def verify(
     raise typer.Exit(codes.get(v.status, 4))
 
 
+@app.command()
+def explain(
+    path: Annotated[Path, typer.Argument(help="Directory to scan.")],
+    finding: Annotated[str, typer.Option("--finding", help="Finding id (see 'kyberlift scan').")],
+    include_code: Annotated[
+        bool,
+        typer.Option(
+            "--include-code",
+            help="Also send the code snippet (external providers need KYBERLIFT_AI_ALLOW_CODE_TO_EXTERNAL).",
+        ),
+    ] = False,
+    output_format: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.text,
+) -> None:
+    """Explain one finding. Always prints the deterministic analysis; adds an AI explanation only if configured."""
+    from kyberlift.ai_assistant import AIConfigError, AISettings, Assistant, make_provider
+
+    try:
+        settings = AISettings.from_env()
+    except AIConfigError as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    result = _load_result(path, None)
+    f = next((x for x in result.findings if x.finding_id == finding), None)
+    if f is None:
+        raise _fail(f"No finding {finding} in this scan.", EXIT_USAGE)
+    out = Assistant(settings, make_provider(settings)).explain_finding(f, include_code=include_code)
+    if output_format is OutputFormat.json:
+        typer.echo(out.model_dump_json(indent=2))
+        return
+    typer.echo(f"{f.finding_id}  {f.algorithm}  {f.file_path}:{f.start_line}\n\nDeterministic analysis (authoritative)")
+    for k, v in out.deterministic.items():
+        typer.echo(f"  {k}: {v}")
+    typer.echo("")
+    if out.ai_text:
+        typer.echo(f"AI explanation ({out.note})\n{out.ai_text}\n")
+    else:
+        typer.echo(out.note)
+    for w in out.warnings:
+        typer.echo(f"warning: {w}")
+    typer.echo(f"AI used: {out.ai_used}; external service: {out.external}; source code sent: {out.code_sent}")
+
+
 github_app = typer.Typer(help="GitHub App integration (pull requests for verified migrations).", no_args_is_help=True)
 app.add_typer(github_app, name="github")
 

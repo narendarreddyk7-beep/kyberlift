@@ -66,6 +66,9 @@ export const api = {
   verification: (id: string) => request<T.Verification>(`/verifications/${id}`),
   evidence: (id: string) => request<{ name: string; content: string; sha256: string }>(`/evidence/${id}`),
   settings: () => request<T.Settings>("/settings"),
+  aiStatus: () => request<T.AIStatus>("/ai/status"),
+  explain: (scanId: string, findingId: string, includeCode: boolean) =>
+    post<T.AIExplanation>("/ai/explain", { scan_id: scanId, finding_id: findingId, include_code: includeCode }),
   githubStatus: () => request<T.GitHubStatus>("/github/status"),
   githubRepositories: () => request<string[]>("/github/repositories"),
   openPullRequest: (migrationId: string, verificationId: string, repository: string, draft: boolean) =>

@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from kyberlift import __version__
+from kyberlift.ai_assistant import Assistant, make_provider
 from kyberlift.api.app import ApiError
 from kyberlift.api.config import Settings
 from kyberlift.api.models import (
@@ -113,6 +114,16 @@ def pr_out(p: Any) -> dict[str, Any]:
             "updated_at": p.updated_at}  # fmt: skip
 
 
+class ExplainIn(BaseModel):
+    model_config = _STRICT
+    scan_id: str
+    finding_id: str
+    include_code: bool = Field(
+        default=False,
+        description="Also send the code excerpt. Ignored for external providers unless the operator allowed it.",
+    )
+
+
 class VerifyIn(BaseModel):
     model_config = _STRICT
     approve_plan_id: str = Field(description="Id of the plan shown by the preview. Sending it is the approval.")
@@ -172,6 +183,7 @@ def build_router(
     session: Callable[[], Iterator[Session]],
     actor: Callable[..., str],
     github_transport: Any = None,
+    ai_transport: Any = None,
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(actor)])
     Db = Annotated[Session, Depends(session)]
@@ -578,8 +590,37 @@ def build_router(
             "verification": "Kyberlift's own fixtures only (no sandbox for other code yet)",
             "github_integration": {**settings.github.status(), "note": "Pull requests can be opened for PASSED verifications."
                                    if settings.github.app_configured else "Set KYBERLIFT_GITHUB_APP_ID and KYBERLIFT_GITHUB_PRIVATE_KEY_FILE, then restart the API."},
-            "ai_assistant": {"configured": False, "note": "Not implemented yet (Phase 10). Nothing is sent to any AI service."},
+            "ai_assistant": {**settings.ai.status(), "note": (
+                "Explanations are available on finding pages. Results are advisory; the deterministic analysis is authoritative."
+                if settings.ai.status()["configured"] else
+                "Off. Nothing is sent to any AI service. Set KYBERLIFT_AI_PROVIDER and KYBERLIFT_AI_MODEL to enable.")},
         }  # fmt: skip
+
+    # ---- AI explanations (optional) ---------------------------------------
+
+    @router.get("/ai/status", tags=["ai"])
+    def ai_status() -> dict[str, Any]:
+        return settings.ai.status()
+
+    @router.post("/ai/explain", tags=["ai"])
+    def ai_explain(body: ExplainIn, db: Db, who: Who) -> dict[str, Any]:
+        """Deterministic explanation plus, when configured, an advisory AI explanation."""
+        run, result = stored_result(db, body.scan_id)
+        finding = next((f for f in result.findings if f.finding_id == body.finding_id), None)
+        if finding is None:
+            raise ApiError(404, "not_found", "Finding not found.")
+        code = None
+        if body.include_code:
+            detail = finding_detail(body.scan_id, body.finding_id, db)
+            ex = detail["excerpt"]
+            code = "\n".join(ex["lines"]) if ex["available"] else finding.source_evidence.snippet
+        assistant = Assistant(settings.ai, make_provider(settings.ai, ai_transport))
+        out = assistant.explain_finding(finding, include_code=body.include_code, code=code)
+        if out.ai_used or out.input_sha256:
+            audit(db, who, "ai.explain", "finding", finding.finding_id, provider=out.provider, model=out.model,
+                  external=out.external, code_sent=out.code_sent, input_sha256=out.input_sha256, ok=out.ai_used)  # fmt: skip
+            db.commit()
+        return out.model_dump(mode="json")
 
     # ---- GitHub -----------------------------------------------------------
 

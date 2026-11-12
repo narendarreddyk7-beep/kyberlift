@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database, a web dashboard and GitHub pull requests for verified changes work. The
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database, a web dashboard, GitHub pull requests for verified changes and optional AI explanations work. The
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -227,6 +227,19 @@ opens the pull request. It never merges, never reuses an existing branch and nev
 settings. With a webhook secret configured, `/api/v1/github/webhook` records reviews, merges and
 closures made by people on GitHub.
 
+### AI explanations (optional, off by default)
+
+```bash
+.venv/bin/kyberlift explain ./examples/go/classical-ecdh --finding <finding id> [--include-code]
+```
+
+Always prints the deterministic analysis. If `KYBERLIFT_AI_PROVIDER` and `KYBERLIFT_AI_MODEL` are
+set, it adds an advisory AI explanation (also on each finding page in the dashboard). Supported:
+any OpenAI-compatible endpoint, including a local model, and the Anthropic API. Code is only sent
+when asked for, and never to an external service unless `KYBERLIFT_AI_ALLOW_CODE_TO_EXTERNAL` is
+set. AI never rates risk, chooses algorithms or writes patches. Details, including prompt-injection
+handling, are in `docs/security/ai-assistant.md`.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -237,7 +250,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
-                        migration_planner, patch_engine, verifier, github_integration, api, cli
+                        migration_planner, patch_engine, verifier, github_integration, ai_assistant, api, cli
 apps/web/               React + TypeScript + Vite + Tailwind dashboard
 infrastructure/migrations/  Alembic migrations
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json

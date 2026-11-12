@@ -43,6 +43,7 @@ ignore = ["S101", "B008"]
 "tests/*" = ["S603", "S607", "S105", "S106", "E501"]
 "packages/kyberlift/api/routes.py" = ["E501", "N806"]
 "packages/kyberlift/github_integration/*" = ["E501"]
+"packages/kyberlift/ai_assistant/*" = ["E501"]
 "infrastructure/migrations/*" = ["E501"]
 "packages/kyberlift/verifier/engine.py" = ["E501", "S603"]  # fixed argv, trusted fixtures only
 "packages/kyberlift/patch_engine/testgen.py" = ["E501"]  # embedded Go source
