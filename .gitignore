@@ -17,6 +17,7 @@ build/
 # go
 /bin/
 *.test
+go/analyzer/analyzer   # binary left by a bare 'go build' in that directory
 # node
 node_modules/
 apps/web/dist/

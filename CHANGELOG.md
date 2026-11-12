@@ -24,7 +24,7 @@ Not certified, validated or independently audited. See `PROGRESS.md` for what wa
 - GitHub App pull requests for verified migrations (never merges); signed webhooks.
 - Optional AI explanations (OpenAI-compatible or Anthropic), off by default.
 - Container image, Docker Compose file, deployment guide, end-to-end demo (`make demo`).
-- Scanner benchmark on 36 labelled repositories (`make benchmark`), dependency and secret
+- Scanner benchmark on 70 labelled repositories in three sets (`make benchmark`), dependency and secret
   audit (`make audit`).
 
 ### Fixed after the first live GitHub run

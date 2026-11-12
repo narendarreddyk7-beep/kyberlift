@@ -40,9 +40,41 @@ func f() { rsa.SignPSS() }`, ""},
 const s = "crypto/rsa rsa.SignPSS ecdsa.Sign"`, ""},
 		{"import only", `package p
 import _ "crypto/ecdsa"`, "go-import-only"},
-		{"dot import is not resolved", `package p
+		{"dot import is resolved", `package p
 import . "crypto/rsa"
+func f() { SignPSS(nil, nil, 0, nil, nil) }`, "go-rsa-sign"},
+		{"dot import does not claim a locally declared name", `package p
+import . "crypto/rsa"
+func SignPSS(a, b, c, d, e any) {}
 func f() { SignPSS(nil, nil, 0, nil, nil) }`, "go-import-only"},
+		{"method on a parameter of a key type", `package p
+import "crypto/rsa"
+func f(k *rsa.PrivateKey) { k.Sign(nil, nil, nil) }`, "go-rsa-sign"},
+		{"method on a key from a constructor", `package p
+import "crypto/ecdsa"
+func f() { k, _ := ecdsa.GenerateKey(nil, nil); k.Sign(nil, nil, nil) }`, "go-ecdsa-keygen,go-ecdsa-sign"},
+		{"method on a struct field through an interface variable", `package p
+import ("crypto"; "crypto/ecdsa")
+type T struct{ key *ecdsa.PrivateKey }
+func (t T) f() { var s crypto.Signer = t.key; s.Sign(nil, nil, nil) }`, "go-ecdsa-sign"},
+		{"method on an unrelated local type is not crypto", `package p
+import "crypto/rsa"
+type local struct{}
+func (local) Sign(a, b, c any) {}
+func Size(k *rsa.PublicKey) int { return k.Size() }
+func f() { var l local; l.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"dsa key generation and signing", `package p
+import "crypto/dsa"
+func f() { var k dsa.PrivateKey; dsa.GenerateKey(&k, nil); dsa.Sign(nil, &k, nil) }`, "go-dsa-keygen,go-dsa-sign"},
+		{"net/http serves TLS with default groups", `package p
+import "net/http"
+func f() { _ = http.ListenAndServeTLS(":443", "c", "k", nil) }`, "go-tls-default-groups"},
+		{"jwt signing method names the algorithm", `package p
+import "github.com/golang-jwt/jwt/v5"
+func f() { _ = jwt.NewWithClaims(jwt.SigningMethodRS256, nil) }`, "go-rsa-sign"},
+		{"jwt elliptic signing method", `package p
+import "github.com/golang-jwt/jwt/v5"
+func f() { _ = jwt.NewWithClaims(jwt.SigningMethodES384, nil) }`, "go-ecdsa-sign"},
 		{"function value reference", `package p
 import "crypto/ecdsa"
 var signer = ecdsa.SignASN1`, "go-ecdsa-sign"},

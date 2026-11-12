@@ -286,3 +286,23 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Container-specific values (database location, analyzer path, workspace) are set in the
   Compose `environment`, which overrides the shared `.env`, so one `.env` serves both
   `make api` and the container.
+
+## ADR-023 — Types are read off the source, not inferred by a type checker (detection round)
+* Many operations are reached through a method (`key.Sign(...)`) rather than a package function,
+  so the receiver's type has to be known. The obvious tool is `go/types`.
+* `go/types` needs every dependency of the scanned module resolvable. On a repository whose
+  modules have not been downloaded it produces partial results, so the same code would yield
+  different findings depending on whether `go mod download` had been run. Non-deterministic
+  findings are worse than missing ones, and the scanner's premise is that it only parses.
+* Instead the analyzer tracks key types syntactically, within one file, from the places a type is
+  actually written: parameters, receivers, declarations with an explicit type, struct fields, and
+  the documented result types of constructors. A value whose type is not written down is simply
+  not tracked, and the allowlist of key types means an unknown type can never produce a finding.
+  This is why a local `Sign` method on an unrelated type is not reported.
+* Accepted cost: types that cross files, keys in slices or maps, type aliases, generics and
+  embedded fields are missed. These are listed as misses in `docs/benchmark.md` rather than
+  hidden.
+* Dot imports are resolved against the file's dot-imported paths, at MEDIUM confidence, and never
+  for a name the file declares itself.
+* A correct "I cannot evaluate this expression" (`go-tls-unresolved-groups`) counts as a true
+  positive in the benchmark. Scoring it as a miss would reward guessing.

@@ -16,6 +16,10 @@ first run, start with the quick start in the README. Deployment is covered in
 | Elliptic curves | `crypto/elliptic` curve selection (purpose reported as UNKNOWN) |
 | X.509 | certificate / CSR creation, explicit classical signature-algorithm constants |
 | TLS | `tls.Config` literals and `CurvePreferences` assignments: explicit classical groups, explicit hybrid groups, defaults (rated using the go.mod `go` line, `godebug` and `//go:debug`), `MaxVersion` below TLS 1.3 |
+| DSA | key and parameter generation, sign, verify (`crypto/dsa`, deprecated in Go) |
+| Key methods | `Sign`, `Decrypt`, `ECDH`, `Encapsulate`, `Decapsulate` on a key whose type is written down in the same file |
+| JWT | the signing-method constants of the golang-jwt family, which name the algorithm |
+| net/http | `ListenAndServeTLS` and `ServeTLS`, which take no `tls.Config` and so use Go's default groups |
 | Post-quantum | `crypto/mlkem`; CIRCL ML-KEM and ML-DSA packages |
 
 Each finding has a stable id, file and line, the source snippet, purpose, quantum relevance,
@@ -25,8 +29,12 @@ An import with no detected operation is reported as `IMPORT_ONLY`, not as usage.
 ### Known gaps
 Intra-file tracking only: a `CurvePreferences` or `MaxVersion` assignment is linked to its `tls.Config`
 literal when the variable is bound once in the same file; aliases and other files are not followed.
-No type information (method calls on keys such as `key.Sign(...)` or `crypto.Signer` are not
-resolved; dot-imports are not resolved); `tls.Config` values built without a composite literal;
+Types are read off the source one file at a time, never inferred by a type checker, so a key
+method such as `key.Sign(...)` is resolved only when the type is written down in the same file (a
+parameter, a declaration, a struct field, a method receiver, or the documented result of a
+constructor). Not resolved: types that cross files, keys held in slices or maps, type aliases,
+generics, and embedded struct fields. Also not covered: `tls.Config` values built without a
+composite literal;
 cipher suites; SSH, JWT and other libraries; dependencies and vendored code; non-Go languages;
 runtime configuration. Skipped: `vendor`, `node_modules`, `testdata`, `third_party`, directories
 starting with `.` or `_`, symlinks, and files over 1 MiB (configurable).

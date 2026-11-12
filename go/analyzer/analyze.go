@@ -93,6 +93,13 @@ type fileCtx struct {
 	objBinds  map[*ast.Object]int // how many times the variable is (re)bound
 	fieldSets map[*ast.Object][]fieldSet
 	pkgVars   map[*ast.CompositeLit]pkgVar
+	curveVars map[*ast.Object]*ast.CompositeLit // var x = []tls.CurveID{...}
+
+	// Syntactic types of cryptographic key values (types.go).
+	symType   map[*ast.Object]cryptoType
+	fieldType map[string]map[string]cryptoType // struct type -> field -> key type
+	recvType  map[*ast.Object]string           // method receiver -> struct type name
+	dotPaths  []string                         // dot-imported paths, in source order
 }
 
 func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partial bool) *fileCtx {
@@ -103,7 +110,9 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 		stmtAt: map[ast.Stmt]stmtPos{}, specStmt: map[*ast.ValueSpec]ast.Stmt{},
 		litBind: map[*ast.CompositeLit]litBinding{}, objLits: map[*ast.Object][]*ast.CompositeLit{},
 		objBinds: map[*ast.Object]int{}, fieldSets: map[*ast.Object][]fieldSet{},
-		pkgVars: map[*ast.CompositeLit]pkgVar{},
+		pkgVars: map[*ast.CompositeLit]pkgVar{}, curveVars: map[*ast.Object]*ast.CompositeLit{},
+		symType: map[*ast.Object]cryptoType{}, fieldType: map[string]map[string]cryptoType{},
+		recvType: map[*ast.Object]string{},
 	}
 	for _, spec := range f.Imports {
 		if spec.Path == nil {
@@ -118,11 +127,15 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 		if spec.Name != nil {
 			name = spec.Name.Name
 		}
+		if name == "." {
+			c.dotPaths = append(c.dotPaths, p)
+		}
 		if name != "_" && name != "." {
 			c.imports[name] = p
 		}
 	}
 	c.index()
+	c.indexTypes()
 	return c
 }
 
@@ -250,6 +263,9 @@ func (c *fileCtx) index() {
 				if lit, ptr := c.tlsConfigLit(vs.Values[i]); lit != nil {
 					c.pkgVars[lit] = pkgVar{name: name.Name, pointer: ptr}
 				}
+				if lit, ok := c.curveListLit(vs.Values[i]); ok && name.Obj != nil {
+					c.curveVars[name.Obj] = lit
+				}
 			}
 		}
 	}
@@ -373,11 +389,20 @@ func (c *fileCtx) visitCall(call *ast.CallExpr) {
 		}
 		fun = p.X
 	}
+	if id, ok := fun.(*ast.Ident); ok {
+		c.visitDotCall(call, id)
+		return
+	}
 	sel, ok := fun.(*ast.SelectorExpr)
 	if !ok {
 		return
 	}
 	if pkg, ok := c.pkgOf(sel.X); ok {
+		if pkg == "net/http" && httpTLSEntryPoints[sel.Sel.Name] {
+			c.handled[sel] = true
+			c.emitHTTPTLS(call, sel.Sel.Name)
+			return
+		}
 		if r, ok := c.lookup(pkg, sel.Sel.Name); ok {
 			c.handled[sel] = true
 			c.emitSymbol(call, pkg, sel.Sel.Name, r, KindConfirmedCall, "AST_CALL", "HIGH", nil)
@@ -389,6 +414,15 @@ func (c *fileCtx) visitCall(call *ast.CallExpr) {
 			c.emitSymbol(call, pkg, sel.Sel.Name, r, KindConfirmedCall, "AST_CALL", "HIGH", nil)
 		}
 		return
+	}
+	// Method call on a value whose type is written down somewhere in this file.
+	if t, ok := c.exprType(sel.X); ok {
+		if r, ok := methodOps[t][sel.Sel.Name]; ok {
+			c.handled[sel] = true
+			c.emitSymbol(call, t.Path, t.Name+"."+sel.Sel.Name, r, KindConfirmedCall, "AST_METHOD_CALL", "HIGH",
+				[]string{fmt.Sprintf("Receiver type %s.%s is declared in this file; the method is resolved from it, not from the method name alone.", t.Path, t.Name)})
+			return
+		}
 	}
 	// Method call on a value: heuristic only.
 	for _, mr := range methodRules[sel.Sel.Name] {
@@ -402,6 +436,24 @@ func (c *fileCtx) visitCall(call *ast.CallExpr) {
 	}
 }
 
+// visitDotCall resolves a bare call such as GenerateKey(...) against the
+// file's dot-imports. An identifier declared in this file is never resolved
+// this way, so a local function of the same name is not mistaken for crypto.
+func (c *fileCtx) visitDotCall(call *ast.CallExpr, id *ast.Ident) {
+	if id.Obj != nil {
+		return
+	}
+	for _, p := range c.dotPaths {
+		r, ok := c.lookup(p, id.Name)
+		if !ok {
+			continue
+		}
+		c.emitSymbol(call, p, id.Name, r, KindConfirmedCall, "AST_CALL", "MEDIUM",
+			[]string{fmt.Sprintf("Resolved through the dot-import of %s, which is not qualified at the call site.", p)})
+		return
+	}
+}
+
 func (c *fileCtx) visitSelector(sel *ast.SelectorExpr) {
 	pkg, ok := c.pkgOf(sel.X)
 	if !ok {
@@ -410,6 +462,13 @@ func (c *fileCtx) visitSelector(sel *ast.SelectorExpr) {
 	c.usedPath[pkg] = true
 	if c.handled[sel] {
 		return
+	}
+	if isJWTLibrary(pkg) {
+		if r, ok := jwtSigningMethods[sel.Sel.Name]; ok {
+			c.emitSymbol(sel, pkg, sel.Sel.Name, r, KindAPIReference, "AST_SELECTOR", "HIGH",
+				[]string{"The signing method constant names the algorithm; the signing itself happens inside the library."})
+			return
+		}
 	}
 	r, ok := c.lookup(pkg, sel.Sel.Name)
 	if !ok {
@@ -436,6 +495,24 @@ func (c *fileCtx) emitSymbol(n ast.Node, pkg, sym string, r rule, kind, evType, 
 	})
 }
 
+// emitHTTPTLS records a net/http call that serves TLS without any tls.Config.
+// These entry points take no configuration at all, so the connection always
+// uses Go's default key exchange groups for the module's go line.
+func (c *fileCtx) emitHTTPTLS(call *ast.CallExpr, fn string) {
+	start, end := c.fset.Position(call.Pos()), c.fset.Position(call.End())
+	c.hitPath["net/http"] = true
+	c.out = append(c.out, Finding{
+		RuleID: "go-tls-default-groups", FilePath: c.rel,
+		StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
+		Algorithm: "TLS key exchange (Go default groups)", Purpose: PurposeTLSConfiguration,
+		Library: "net/http", Symbol: "net/http." + fn, Operation: "key-exchange-group-selection",
+		DetectionKind: KindConfiguration, EvidenceType: "AST_CALL",
+		Snippet: c.snippet(start.Line, end.Line), Confidence: "HIGH",
+		Attributes:  map[string]any{"via": "net/http", "entry_point": "net/http." + fn},
+		Assumptions: []string{"This entry point takes no tls.Config, so the default key exchange groups of the Go release that builds it apply."},
+	})
+}
+
 // ---- TLS configuration -------------------------------------------------
 
 func (c *fileCtx) isTLSType(e ast.Expr, name string) bool {
@@ -445,6 +522,20 @@ func (c *fileCtx) isTLSType(e ast.Expr, name string) bool {
 	}
 	pkg, ok := c.pkgOf(sel.X)
 	return ok && pkg == "crypto/tls"
+}
+
+// curveListLit matches a []tls.CurveID{...} literal, the value a
+// CurvePreferences variable is usually declared with.
+func (c *fileCtx) curveListLit(e ast.Expr) (*ast.CompositeLit, bool) {
+	lit, ok := unparen(e).(*ast.CompositeLit)
+	if !ok {
+		return nil, false
+	}
+	arr, ok := lit.Type.(*ast.ArrayType)
+	if !ok || arr.Len != nil || !c.isTLSType(arr.Elt, "CurveID") {
+		return nil, false
+	}
+	return lit, true
 }
 
 type groupAnalysis struct {
@@ -736,6 +827,13 @@ func (c *fileCtx) classifyGroups(node ast.Node, value ast.Expr, evType, conf str
 	if isNilIdent(value) {
 		return c.emitTLS(node, "go-tls-default-groups", "TLS key exchange (Go default groups)", conf, evType, attrs,
 			[]string{"CurvePreferences is explicitly nil, which selects the Go default group list."})
+	}
+	if id, ok := value.(*ast.Ident); ok && id.Obj != nil {
+		if declared, ok := c.curveVars[id.Obj]; ok && c.objBinds[id.Obj] <= 1 {
+			attrs["curve_preferences_variable"] = id.Name
+			attrs["curve_preferences_declared_line"] = c.fset.Position(declared.Pos()).Line
+			value = declared
+		}
 	}
 	lit, ok := value.(*ast.CompositeLit)
 	if !ok {

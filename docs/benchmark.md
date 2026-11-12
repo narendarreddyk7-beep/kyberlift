@@ -8,68 +8,74 @@ counts below no longer match the scanner.
 Each repository is a small Go module with `// want: rule-id` comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
 label. `go-import-only` notes are informational and left out of the scores (6 such notes in the
-benchmark set).
+held-out set).
 
-The **benchmark** set (`tests/benchmark/cases`) was written after the scanner, to probe it. It
-includes cases the scanner is known to miss: operations reached through methods or interfaces,
-dot imports, TLS through `net/http` without a `tls.Config`, JWT libraries, and `crypto/dsa`, for
-which no rule exists. Rules were not changed to fit it.
+A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
+expression the scanner does not evaluate is the right answer, and is labelled as such.
 
-The **fixtures** set (`examples/go`) is what the rules were developed against, so its scores are
+### The three sets
+
+**held-out** (`tests/benchmark/held-out`) was written after the detection work described below and
+has never been used to change a rule. It is the only honest measure here — but it is a *probe*, not
+a sample of real code: every case was chosen because it looked likely to defeat the scanner
+(types that cross files, keys in slices and maps, type aliases, generics, embedded fields, and
+libraries with no rules at all). Its recall is therefore a lower bound, well below what the same
+scanner scores on ordinary code.
+
+**regression** (`tests/benchmark/cases`) was written as a held-out probe, and was held out until
+the scanner was improved against it in the detection round that added method and interface
+resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points and JWT signing methods. It
+closed every miss it had. Because the rules were then changed to fit it, it no longer measures
+anything new; it guards against regressions.
+
+**fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
 
-Limits of this benchmark: the labels were written by the same project that wrote the scanner,
-not by an independent reviewer; the repositories are small and synthetic; every case is Go. The
-numbers describe these cases and nothing wider.
+Limits of all three: the labels were written by the same project that wrote the scanner, not by an
+independent reviewer; the repositories are small and synthetic; every case is Go.
 
 ## Results
 
 <!-- counts:begin -->
 | Set | Repositories | Labelled findings | True positives | False positives | False negatives | Precision | Recall |
 |---|---|---|---|---|---|---|---|
-| benchmark | 36 | 46 | 37 | 1 | 9 | 0.97 | 0.80 |
+| held-out | 14 | 20 | 8 | 0 | 12 | 1.00 | 0.40 |
+| regression | 36 | 46 | 46 | 0 | 0 | 1.00 | 1.00 |
 | fixtures | 20 | 39 | 39 | 0 | 0 | 1.00 | 1.00 |
 
-### Benchmark set, by rule
+### Held-out set, by rule
 
 | Rule | TP | FP | FN |
 |---|---|---|---|
-| `go-circl-mldsa` | 1 | 0 | 0 |
-| `go-circl-mlkem` | 1 | 0 | 0 |
-| `go-dsa-keygen` | 0 | 0 | 2 |
-| `go-dsa-sign` | 0 | 0 | 1 |
-| `go-ecdh-agree` | 1 | 0 | 0 |
-| `go-ecdh-curve` | 2 | 0 | 0 |
 | `go-ecdsa-keygen` | 1 | 0 | 0 |
-| `go-ecdsa-sign` | 2 | 0 | 1 |
-| `go-ed25519-keygen` | 1 | 0 | 0 |
-| `go-ed25519-sign` | 2 | 0 | 0 |
-| `go-elliptic-curve` | 2 | 0 | 0 |
-| `go-mlkem` | 2 | 0 | 0 |
-| `go-mlkem-method` | 2 | 0 | 0 |
-| `go-rsa-encrypt` | 2 | 0 | 0 |
-| `go-rsa-keygen` | 2 | 0 | 1 |
-| `go-rsa-sign` | 4 | 0 | 2 |
-| `go-tls-default-groups` | 2 | 0 | 1 |
-| `go-tls-explicit-classical-groups` | 2 | 0 | 1 |
-| `go-tls-explicit-pq-groups` | 2 | 0 | 0 |
-| `go-tls-unresolved-groups` | 1 | 1 | 0 |
-| `go-x25519` | 1 | 0 | 0 |
-| `go-x509-create` | 2 | 0 | 0 |
-| `go-x509-sigalg` | 2 | 0 | 0 |
+| `go-ecdsa-sign` | 1 | 0 | 2 |
+| `go-ed25519-sign` | 0 | 0 | 1 |
+| `go-elliptic-curve` | 1 | 0 | 0 |
+| `go-nacl-box-keygen` | 0 | 0 | 1 |
+| `go-rsa-keygen` | 1 | 0 | 0 |
+| `go-rsa-sign` | 1 | 0 | 3 |
+| `go-ssh-kex` | 0 | 0 | 1 |
+| `go-ssh-publickey-auth` | 0 | 0 | 1 |
+| `go-tls-cipher-suite` | 0 | 0 | 2 |
+| `go-tls-default-groups` | 1 | 0 | 0 |
+| `go-tls-explicit-classical-groups` | 0 | 0 | 1 |
+| `go-tls-explicit-pq-groups` | 1 | 0 | 0 |
+| `go-tls-unresolved-groups` | 1 | 0 | 0 |
 
-### Benchmark set, every miss and every false alarm
+### Held-out set, every miss and every false alarm
 
-- missed `go-rsa-keygen` in `dot-import/main.go:9`
-- missed `go-dsa-keygen` in `dsa-legacy/main.go:10`
-- missed `go-dsa-keygen` in `dsa-legacy/main.go:13`
-- missed `go-dsa-sign` in `dsa-legacy/main.go:14`
-- missed `go-ecdsa-sign` in `ecdsa-signer-interface/token.go:15`
-- missed `go-tls-default-groups` in `http-listen-tls-defaults/main.go:9`
-- missed `go-rsa-sign` in `jwt-library-rs256/auth.go:9`
-- missed `go-rsa-sign` in `rsa-signer-interface/sign.go:15`
-- missed `go-tls-explicit-classical-groups` in `tls-groups-package-var/server.go:8`
-- false alarm `go-tls-unresolved-groups` in `tls-groups-package-var/server.go:8`
+- missed `go-ecdsa-sign` in `embedded-struct-field/embed.go:15`
+- missed `go-ed25519-sign` in `key-in-a-map/store.go:10`
+- missed `go-rsa-sign` in `key-in-a-slice/batch.go:10`
+- missed `go-nacl-box-keygen` in `nacl-box/seal.go:9`
+- missed `go-ssh-publickey-auth` in `ssh-library/client.go:11`
+- missed `go-ssh-kex` in `ssh-library/client.go:13`
+- missed `go-tls-cipher-suite` in `tls-cipher-suites-12/legacy.go:11`
+- missed `go-tls-cipher-suite` in `tls-cipher-suites-12/legacy.go:12`
+- missed `go-tls-explicit-classical-groups` in `tls-config-from-helper/server.go:6`
+- missed `go-rsa-sign` in `type-alias/alias.go:11`
+- missed `go-ecdsa-sign` in `type-from-local-function/sign.go:13`
+- missed `go-rsa-sign` in `type-in-another-file/signer.go:6`
 <!-- counts:end -->
 
 ## Duration
@@ -79,5 +85,6 @@ between machines and runs, so `--check` ignores it).
 
 | Set | Total | Median | Slowest |
 |---|---|---|---|
-| benchmark | 0.11 s | 3 ms | 7 ms |
-| fixtures | 0.06 s | 3 ms | 4 ms |
+| held-out | 0.02 s | 2 ms | 2 ms |
+| regression | 0.06 s | 2 ms | 3 ms |
+| fixtures | 0.03 s | 2 ms | 2 ms |

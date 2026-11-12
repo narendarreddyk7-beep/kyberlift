@@ -177,6 +177,25 @@ _STATIC: dict[str, Classification] = {
         MigrationStatus.NOT_APPLICABLE,
     ),
 }
+_STATIC["go-dsa-keygen"] = Classification(
+    QV,
+    RiskLevel.MEDIUM,
+    "DSA rests on the discrete logarithm problem, which Shor's algorithm would solve. It is also "
+    "frozen and deprecated in Go, so it should be replaced whether or not quantum computers arrive.",
+    "A DSA key or its parameters are generated.",
+    "Move off DSA. For signatures the standardised post-quantum replacement is ML-DSA "
+    f"({FIPS204_205}); Ed25519 is a classical interim improvement. Expert review required.",
+    MigrationStatus.NEEDS_CONTEXT,
+)
+_STATIC["go-dsa-sign"] = Classification(
+    QV,
+    RiskLevel.MEDIUM,
+    "Classical signature on the discrete logarithm problem: forgery needs a quantum computer while "
+    "the signature is still relied upon. DSA is additionally deprecated and frozen in Go.",
+    "DSA signatures are created or verified.",
+    "Move off DSA. For signatures the standardised post-quantum replacement is ML-DSA "
+    f"({FIPS204_205}); Ed25519 is a classical interim improvement. Expert review required.",
+)
 _STATIC["go-mlkem-method"] = _STATIC["go-mlkem"]
 _STATIC["go-circl-mlkem"] = Classification(
     QuantumRelevance.POST_QUANTUM,
@@ -216,6 +235,11 @@ class ModuleContext:
 
 def _classify_tls_defaults(attrs: dict[str, Any], ctx: ModuleContext) -> Classification:
     what = "A crypto/tls configuration relies on Go's default key exchange groups."
+    if attrs.get("via") == "net/http":
+        what = (
+            f"{attrs.get('entry_point', 'A net/http entry point')} serves TLS without a tls.Config, "
+            "so Go's default key exchange groups apply."
+        )
     if attrs.get("max_version_below_tls13"):
         return Classification(
             QV,

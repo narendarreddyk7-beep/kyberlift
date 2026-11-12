@@ -11,11 +11,22 @@ sys.modules[spec.name] = benchmark
 spec.loader.exec_module(benchmark)
 
 
-def test_benchmark_set_is_large_enough_and_labelled():
-    cases = sorted(p for p in benchmark.SETS["benchmark"].iterdir() if p.is_dir())
-    assert len(cases) >= 30
-    labelled = [c for c in cases if benchmark.labels(c)]
-    assert len(labelled) >= 25  # the rest are deliberate negatives
+def test_every_set_exists_and_is_large_enough():
+    assert set(benchmark.SETS) == {"held-out", "regression", "fixtures"}
+    for name, minimum in [("held-out", 10), ("regression", 30)]:
+        cases = sorted(p for p in benchmark.SETS[name].iterdir() if p.is_dir())
+        assert len(cases) >= minimum, name
+        assert len([c for c in cases if benchmark.labels(c)]) >= minimum - 8, name
+
+
+def test_the_held_out_set_still_probes_something():
+    """If it ever scores perfectly it has stopped measuring; add harder cases instead
+    of publishing the perfect score."""
+    held = next(s for s in benchmark.run() if s.name == "held-out")
+    tp, fp, fn = held.totals()
+    assert fn > 0, "held-out set has no misses left; write new cases before claiming full recall"
+    assert fp == 0, "the scanner reported something no reviewer labelled; check it is not a false alarm"
+    assert tp > 0
 
 
 def test_published_counts_match_the_scanner():

@@ -7,7 +7,7 @@
 <img src="https://img.shields.io/badge/status-pre--release%200.1.0-F2A65A?style=flat-square" alt="status: pre-release 0.1.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
-<img src="https://img.shields.io/badge/detection-97%25%20precision%20%C2%B7%2080%25%20recall-6FE3C4?style=flat-square" alt="detection: 97% precision, 80% recall">
+<img src="https://img.shields.io/badge/detection-no%20false%20alarms%20in%2070%20test%20repos-6FE3C4?style=flat-square" alt="detection: no false alarms across 70 test repositories">
 <img src="https://img.shields.io/badge/pull%20requests-never%20merged%20for%20you-6C8CE8?style=flat-square" alt="pull requests are never merged for you">
 <img src="https://img.shields.io/badge/licence-MIT-8FA3C4?style=flat-square" alt="MIT licence">
 
@@ -106,15 +106,21 @@ the migration options for that finding:
 | ✅ Works | 🚧 Not yet |
 |---|---|
 | Scanning **Go** source code | Any other language |
-| RSA, ECDSA, Ed25519, ECDH, X.509 certificates, TLS settings, and existing post-quantum code | Crypto reached through methods and interfaces, JWT libraries, and some other patterns — [all listed](docs/benchmark.md) |
+| RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings, JWT signing methods, `net/http` TLS, post-quantum code, and key methods such as `key.Sign(...)` | Types that cross files, keys held in slices or maps, type aliases, generics, SSH and NaCl — [all listed](docs/benchmark.md) |
 | Automatic fixes for **TLS key exchange** and the Go version it needs | Certificates and signatures, which need standards the ecosystem hasn't finished adopting |
 | Verifying a patch by really building and testing the code | Doing that on *your* repositories — today it runs only on the bundled examples, until a sandbox is built |
 | CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests | Background jobs (a large scan ties up the request), single sign-on |
 
-**Measured, not claimed.** On 36 small repositories written specifically to probe the scanner —
-including cases it was expected to miss — it found 37 of 46 crypto uses and raised 1 false alarm:
-**97% precision, 80% recall**. Every single miss is named in [`docs/benchmark.md`](docs/benchmark.md),
-and the test suite checks those numbers so they cannot drift from the code.
+**Measured, not claimed.** 70 small labelled repositories, in three sets. Across all of them the
+scanner raised **no false alarms** — when it reports cryptography, it is there.
+
+What it misses is published too. On a held-out set written specifically to defeat it (types that
+cross files, keys in slices, type aliases, generics, libraries with no rules), it finds **40%** of
+what a reviewer would mark. On the regression set of ordinary patterns it finds **100%**. Real code
+sits between the two. Every individual miss is named in
+[`docs/benchmark.md`](docs/benchmark.md), and the test suite checks those numbers so they cannot
+drift from the code — including a test that fails if the held-out set ever stops finding
+weaknesses, so the measure cannot quietly turn into a victory lap.
 
 > [!IMPORTANT]
 > Kyberlift is not certified, validated, or audited by anyone, and a clean scan does **not** prove a

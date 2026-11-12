@@ -56,6 +56,14 @@ var symbolRules = map[string]map[string]rule{
 		"Verify":      {"go-ecdsa-sign", "ECDSA", PurposeDigitalSignature, "verify"},
 		"VerifyASN1":  {"go-ecdsa-sign", "ECDSA", PurposeDigitalSignature, "verify"},
 	},
+	// crypto/dsa is frozen and deprecated in Go, but still compiles and still
+	// rests on the discrete logarithm problem, which Shor's algorithm solves.
+	"crypto/dsa": {
+		"GenerateParameters": {"go-dsa-keygen", "DSA", PurposeKeyGeneration, "parameter-generation"},
+		"GenerateKey":        {"go-dsa-keygen", "DSA", PurposeKeyGeneration, "key-generation"},
+		"Sign":               {"go-dsa-sign", "DSA", PurposeDigitalSignature, "sign"},
+		"Verify":             {"go-dsa-sign", "DSA", PurposeDigitalSignature, "verify"},
+	},
 	"crypto/ed25519": {
 		"GenerateKey":       {"go-ed25519-keygen", "Ed25519", PurposeKeyGeneration, "key-generation"},
 		"Sign":              {"go-ed25519-sign", "Ed25519", PurposeDigitalSignature, "sign"},
@@ -105,6 +113,36 @@ var symbolRules = map[string]map[string]rule{
 		"NewDecapsulationKey1024": {"go-mlkem", "ML-KEM-1024", PurposeKeyEncapsulation, "key-import"},
 		"NewEncapsulationKey1024": {"go-mlkem", "ML-KEM-1024", PurposeKeyEncapsulation, "key-import"},
 	},
+}
+
+// jwtSigningMethods are the signing-method constants of the golang-jwt family.
+// The constant names the algorithm, so the finding is as firm as a direct call.
+var jwtSigningMethods = map[string]rule{
+	"SigningMethodRS256": {"go-rsa-sign", "RSA-PKCS1v15", PurposeDigitalSignature, "sign"},
+	"SigningMethodRS384": {"go-rsa-sign", "RSA-PKCS1v15", PurposeDigitalSignature, "sign"},
+	"SigningMethodRS512": {"go-rsa-sign", "RSA-PKCS1v15", PurposeDigitalSignature, "sign"},
+	"SigningMethodPS256": {"go-rsa-sign", "RSA-PSS", PurposeDigitalSignature, "sign"},
+	"SigningMethodPS384": {"go-rsa-sign", "RSA-PSS", PurposeDigitalSignature, "sign"},
+	"SigningMethodPS512": {"go-rsa-sign", "RSA-PSS", PurposeDigitalSignature, "sign"},
+	"SigningMethodES256": {"go-ecdsa-sign", "ECDSA (P-256)", PurposeDigitalSignature, "sign"},
+	"SigningMethodES384": {"go-ecdsa-sign", "ECDSA (P-384)", PurposeDigitalSignature, "sign"},
+	"SigningMethodES512": {"go-ecdsa-sign", "ECDSA (P-521)", PurposeDigitalSignature, "sign"},
+	"SigningMethodEdDSA": {"go-ed25519-sign", "Ed25519", PurposeDigitalSignature, "sign"},
+}
+
+// isJWTLibrary reports whether an import path is a known JWT library whose
+// signing-method constants follow the names above.
+func isJWTLibrary(path string) bool {
+	return path == "github.com/golang-jwt/jwt" ||
+		strings.HasPrefix(path, "github.com/golang-jwt/jwt/v") ||
+		path == "github.com/dgrijalva/jwt-go"
+}
+
+// httpTLSEntryPoints serve TLS without a tls.Config being written anywhere, so
+// the connection uses Go's default key exchange groups for the module's go line.
+var httpTLSEntryPoints = map[string]bool{
+	"ListenAndServeTLS": true,
+	"ServeTLS":          true,
 }
 
 // packageRules match any exported function called on a third-party
