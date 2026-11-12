@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, download } from "../api";
+import { api, ApiError, awaitJob, download, jobLabel } from "../api";
 import { NotAllowed, useCan } from "../auth";
 import { Button, Code, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
 
@@ -84,19 +84,22 @@ export function RepositoryPage() {
   const scans = useApi(() => api.scans(id), [id]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
+  const [progress, setProgress] = useState("");
   const canScan = useCan("operator", id);
 
   async function scan() {
     setBusy(true);
     setError(undefined);
     try {
-      await api.startScan(id);
+      // The scan runs in a background worker; follow the job rather than holding the request open.
+      await awaitJob(await api.startScan(id), (j) => setProgress(jobLabel(j)));
       scans.reload();
       repo.reload();
     } catch (err) {
       setError(err as ApiError);
     } finally {
       setBusy(false);
+      setProgress("");
     }
   }
   async function exportFindings(scanId: string) {
@@ -111,7 +114,7 @@ export function RepositoryPage() {
     <Load state={repo}>
       {(r) => (
         <Page title={r.name} lead={<Code>{r.path}</Code>}
-          actions={canScan ? <Button onClick={scan} disabled={busy}>{busy ? "Scanning…" : "Start a scan"}</Button> : undefined}>
+          actions={canScan ? <Button onClick={scan} disabled={busy}>{busy ? progress || "Scanning…" : "Start a scan"}</Button> : undefined}>
           {!canScan && <div className="mb-4"><NotAllowed need="operator" action="Scanning" /></div>}
           {error && <ErrorNote error={error} />}
           <p className="mb-5 flex flex-wrap gap-x-5 gap-y-1 text-sm">

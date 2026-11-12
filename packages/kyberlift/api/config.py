@@ -24,6 +24,7 @@ class Settings:
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
     # Mark the session cookie Secure. Turn on whenever the API is served over HTTPS.
     cookie_secure: bool = False
+    run_worker: bool = True  # background worker thread for scans, previews and verifications
     session_hours: int = 12
 
     @classmethod
@@ -42,4 +43,41 @@ class Settings:
             if os.environ.get("KYBERLIFT_ALLOWED_HOSTS")
             else cls.allowed_hosts,
             cookie_secure=os.environ.get("KYBERLIFT_COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
+            run_worker=os.environ.get("KYBERLIFT_RUN_WORKER", "true").lower() not in {"0", "false", "no"},
         )
+
+
+class WorkspaceError(ValueError):
+    """A path is not inside an approved workspace, or is not usable. Raised by the shared check
+    so that both the HTTP layer and the background worker can use it."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+WORKSPACE_STATUS = {"invalid_path": 422, "no_workspaces": 403, "outside_workspace": 403}
+
+
+def check_workspace_path(raw: str, settings: Settings) -> Path:
+    """Return the real path of a directory inside an approved workspace, or refuse.
+
+    ``resolve()`` follows symlinks first, so a link inside a workspace that points
+    outside it is rejected, as are ``..`` segments and relative paths.
+    """
+    if "\0" in raw:
+        raise WorkspaceError("invalid_path", "The path is not valid.")
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        raise WorkspaceError("invalid_path", "The path must be absolute.")
+    if not settings.workspaces:
+        raise WorkspaceError("no_workspaces", "No approved workspace is configured (KYBERLIFT_WORKSPACES).")
+    try:
+        real = candidate.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise WorkspaceError("invalid_path", "The path does not exist.") from exc
+    if not real.is_dir():
+        raise WorkspaceError("invalid_path", "The path is not a directory.")
+    if not any(real == root or real.is_relative_to(root) for root in settings.workspaces):
+        raise WorkspaceError("outside_workspace", "The path is outside the approved workspaces.")
+    return real

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed (breaking)
+- `POST /api/v1/scans`, `/migrations/preview` and `/migrations/{id}/verify` now answer `202` with
+  a job instead of `201` with the result. Poll `/api/v1/jobs/{id}`, then fetch the scan, migration
+  or verification named by `result_kind` and `result_id`. The CLI is unaffected.
+
+### Added
+- Background job queue with live progress in the dashboard (`/api/v1/jobs`, migration 0004).
+- Detection of key methods (`key.Sign(...)`), `crypto.Signer` variables, dot imports,
+  `crypto/dsa`, JWT signing-method constants and `net/http` TLS entry points.
+- A held-out benchmark set; the previous one is now a regression set.
+
 ## 0.1.0 — 2026-11-12 (first pre-release)
 
 Not certified, validated or independently audited. See `PROGRESS.md` for what was tested and

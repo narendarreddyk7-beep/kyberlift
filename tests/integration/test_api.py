@@ -12,7 +12,7 @@ from kyberlift.cbom import validation_errors
 from kyberlift.patch_engine import tree_digest
 from sqlalchemy import create_engine, inspect, select
 
-from ..conftest import EXAMPLES, api_client
+from ..conftest import EXAMPLES, api_client, preview, run_job, start_scan, verify
 
 V1 = "/api/v1"
 
@@ -45,7 +45,7 @@ def test_migrations_create_exactly_the_model_schema(tmp_path):
     engine = create_engine(url)
     assert set(inspect(engine).get_table_names()) - {"alembic_version"} == {
         "repositories", "scan_runs", "crypto_findings", "migration_plans", "patch_runs", "verification_runs",
-        "evidence_artifacts", "audit_events", "pull_requests", "users", "sessions", "repository_access",
+        "evidence_artifacts", "audit_events", "pull_requests", "users", "sessions", "repository_access", "jobs",
     }  # fmt: skip
     with engine.connect() as conn:
         assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
@@ -76,9 +76,13 @@ def test_scan_findings_and_cbom_through_the_api(env):
         client.post(f"{V1}/repositories", json={"name": "again", "path": str(workspace / "classical-tls")}).status_code
         == 409
     )
-    scan = client.post(f"{V1}/scans", json={"repository_id": repo})
-    assert scan.status_code == 201 and scan.json()["status"] == "COMPLETED" and scan.json()["findings_total"] == 2
-    sid = scan.json()["id"]
+    queued = client.post(f"{V1}/scans", json={"repository_id": repo})
+    assert queued.status_code == 202 and queued.json()["status"] == "QUEUED"
+    job = run_job(client, queued)
+    assert job["kind"] == "scan" and job["result_kind"] == "scan" and job["finished_at"]
+    sid = job["result_id"]
+    scanned = client.get(f"{V1}/scans/{sid}").json()
+    assert scanned["status"] == "COMPLETED" and scanned["findings_total"] == 2
     assert client.get(f"{V1}/scans/{sid}").json()["stats"]["files_scanned"] == 2
     found = client.get(f"{V1}/scans/{sid}/findings").json()
     assert found["total"] == 2 and {f["file_path"] for f in found["items"]} == {"client.go", "server.go"}
@@ -99,9 +103,7 @@ def test_preview_then_verify_with_explicit_approval(env):
     repo_dir = workspace / "classical-tls"
     before = tree_digest(repo_dir)
     repo = register(client, repo_dir)
-    preview = client.post(f"{V1}/migrations/preview", json={"repository_id": repo, "recipe_id": "go-tls-pq-readiness"})
-    assert preview.status_code == 201, preview.text
-    m = preview.json()
+    m = preview(client, repo, "go-tls-pq-readiness")
     assert m["status"] == "PREPARED" and m["preview"] is True and m["state"] == "READY_FOR_REVIEW"
     assert "tls.X25519MLKEM768" in m["patch"]["diff"] and len(m["plan"]["items"]) == 2 and m["verification_ids"] == []
     mid = m["id"]
@@ -111,9 +113,8 @@ def test_preview_then_verify_with_explicit_approval(env):
     wrong = client.post(f"{V1}/migrations/{mid}/verify", json={"approve_plan_id": "KLP-0000000000000000"})
     assert wrong.status_code == 409 and wrong.json()["error"]["code"] == "plan_not_approved"
 
-    ok = client.post(f"{V1}/migrations/{mid}/verify", json={"approve_plan_id": m["plan_id"]})
-    assert ok.status_code == 201, ok.text
-    v = ok.json()
+    done = verify(client, mid, m["plan_id"])
+    v = client.get(f"{V1}/verifications/{done['result_id']}").json()
     assert v["status"] == "PASSED" and v["state"] == "VERIFIED"
     assert any(s["name"] == "interoperability" and s["status"] == "PASSED" for s in v["verification"]["steps"])
     assert client.get(f"{V1}/verifications/{v['id']}").json()["status"] == "PASSED"
@@ -129,7 +130,9 @@ def test_preview_then_verify_with_explicit_approval(env):
         actions = [a.action for a in db.scalars(select(AuditEvent).order_by(AuditEvent.id)).all()]
     assert actions == [
         "repository.registered",
+        "migration.preview_queued",
         "migration.previewed",
+        "verification.queued",
         "migration.plan_approved",
         "verification.completed",
     ]
@@ -138,7 +141,7 @@ def test_preview_then_verify_with_explicit_approval(env):
 def test_preview_with_nothing_to_change_cannot_be_verified(env):
     client, workspace, *_ = env
     repo = register(client, workspace / "classical-rsa-signature")
-    m = client.post(f"{V1}/migrations/preview", json={"repository_id": repo, "recipe_id": "go-tls-pq-readiness"}).json()
+    m = preview(client, repo, "go-tls-pq-readiness")
     assert m["status"] == "NO_CHANGES" and len(m["plan"]["expert_review"]) == 3
     r = client.post(f"{V1}/migrations/{m['id']}/verify", json={"approve_plan_id": m["plan_id"]})
     assert r.status_code == 409 and r.json()["error"]["code"] == "nothing_to_verify"
@@ -147,11 +150,13 @@ def test_preview_with_nothing_to_change_cannot_be_verified(env):
 def test_source_changed_after_preview_is_refused(env):
     client, workspace, *_ = env
     repo = register(client, workspace / "classical-tls")
-    m = client.post(f"{V1}/migrations/preview", json={"repository_id": repo, "recipe_id": "go-tls-pq-readiness"}).json()
+    m = preview(client, repo, "go-tls-pq-readiness")
     server = workspace / "classical-tls" / "server.go"
     server.write_text(server.read_text().replace("\t\t\ttls.X25519,\n", ""))
-    r = client.post(f"{V1}/migrations/{m['id']}/verify", json={"approve_plan_id": m["plan_id"]})
-    assert r.status_code == 409 and r.json()["error"]["code"] in {"plan_not_approved", "source_changed"}
+    # The source is only rebuilt by the worker, so this is reported on the job, not the request.
+    job = verify(client, m["id"], m["plan_id"], expect="FAILED")
+    assert job["error_code"] in {"plan_not_approved", "source_changed"}, job
+    assert client.get(f"{V1}/migrations/{m['id']}").json()["verification_ids"] == []
 
 
 def test_filesystem_access_is_limited_to_approved_workspaces(env):
@@ -239,17 +244,17 @@ def test_dashboard_numbers_come_from_stored_rows(env):
     assert empty["repositories"] == 0 and empty["findings_total"] == 0 and empty["recent_scans"] == []
     tls = register(client, workspace / "classical-tls", "tls")
     rsa = register(client, workspace / "classical-rsa-signature", "rsa")
-    client.post(f"{V1}/scans", json={"repository_id": tls})
-    sid = client.post(f"{V1}/scans", json={"repository_id": tls}).json()["id"]  # a second scan must not double count
-    client.post(f"{V1}/scans", json={"repository_id": rsa})
+    start_scan(client, tls)
+    sid = start_scan(client, tls)["id"]  # a second scan must not double count
+    start_scan(client, rsa)
     d = client.get(f"{V1}/dashboard").json()
     assert (d["repositories"], d["scans"], d["findings_total"]) == (2, 3, 5)
     assert d["findings_by_risk"] == {"HIGH": 2, "MEDIUM": 2, "UNKNOWN": 1} and d["findings_requiring_review"] == 5
     assert d["active_migration_plans"] == 0 and d["successful_verifications"] == 0 and d["blocked_migrations"] == 0
     assert d["recent_scans"][0]["repository_name"] == "rsa" and len(d["recent_scans"]) == 3
-    m = client.post(f"{V1}/migrations/preview", json={"repository_id": tls, "recipe_id": "go-tls-pq-readiness"}).json()
+    m = preview(client, tls, "go-tls-pq-readiness")
     assert client.get(f"{V1}/dashboard").json()["active_migration_plans"] == 1
-    client.post(f"{V1}/migrations/{m['id']}/verify", json={"approve_plan_id": m["plan_id"]})
+    verify(client, m["id"], m["plan_id"])
     d = client.get(f"{V1}/dashboard").json()
     assert d["active_migration_plans"] == 0 and d["successful_verifications"] == 1
     listing = client.get(f"{V1}/migrations").json()
@@ -266,7 +271,7 @@ def test_dashboard_numbers_come_from_stored_rows(env):
 def test_finding_detail_report_graph_plan_and_settings(env):
     client, workspace, *_ = env
     repo = register(client, workspace / "classical-tls")
-    sid = client.post(f"{V1}/scans", json={"repository_id": repo}).json()["id"]
+    sid = start_scan(client, repo)["id"]
     fid = next(
         f["finding_id"]
         for f in client.get(f"{V1}/scans/{sid}/findings").json()["items"]

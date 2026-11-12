@@ -7,7 +7,8 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from kyberlift import __version__
+from kyberlift.api import job_handlers  # noqa: F401  (importing registers the job handlers)
 from kyberlift.api.auth import (
     COOKIE,
     CSRF_HEADER,
@@ -33,6 +35,7 @@ from kyberlift.api.auth import (
 )
 from kyberlift.api.config import Settings
 from kyberlift.api.db import make_engine, make_session_factory
+from kyberlift.api.jobs import JobContext, Worker, recover_interrupted
 from kyberlift.api.models import AuditEvent
 
 log = logging.getLogger("kyberlift.api")
@@ -73,7 +76,23 @@ def create_app(
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
+    # Slow work runs in a worker thread, not in the request. Tests drive it with run_once().
+    worker = Worker(sessions, JobContext(settings=settings))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        interrupted = recover_interrupted(sessions)
+        if interrupted:
+            log.warning("failed %d job(s) left running by a previous process", interrupted)
+        if settings.run_worker:
+            worker.start()
+        try:
+            yield
+        finally:
+            worker.stop()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Kyberlift API",
         version=__version__,
         description="Cryptographic discovery and post-quantum migration planning. Pre-release; not certified.",
@@ -83,6 +102,7 @@ def create_app(
     app.state.settings = settings
     app.state.sessions = sessions
     app.state.github_transport = github_transport  # tests inject a fake GitHub here
+    app.state.worker = worker
     app.add_middleware(
         CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Content-Type", CSRF_HEADER], allow_credentials=True,

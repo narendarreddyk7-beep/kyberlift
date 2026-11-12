@@ -109,7 +109,7 @@ the migration options for that finding:
 | RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings, JWT signing methods, `net/http` TLS, post-quantum code, and key methods such as `key.Sign(...)` | Types that cross files, keys held in slices or maps, type aliases, generics, SSH and NaCl — [all listed](docs/benchmark.md) |
 | Automatic fixes for **TLS key exchange** and the Go version it needs | Certificates and signatures, which need standards the ecosystem hasn't finished adopting |
 | Verifying a patch by really building and testing the code | Doing that on *your* repositories — today it runs only on the bundled examples, until a sandbox is built |
-| CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests | Background jobs (a large scan ties up the request), single sign-on |
+| CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests, and background jobs with live progress | Single sign-on, cancelling a running job |
 
 **Measured, not claimed.** 70 small labelled repositories, in three sets. Across all of them the
 scanner raised **no false alarms** — when it reports cryptography, it is there.

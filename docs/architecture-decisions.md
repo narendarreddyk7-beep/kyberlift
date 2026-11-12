@@ -306,3 +306,25 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   for a name the file declares itself.
 * A correct "I cannot evaluate this expression" (`go-tls-unresolved-groups`) counts as a true
   positive in the benchmark. Scoring it as a miss would reward guessing.
+
+## ADR-024 — A database-backed job queue with an in-process worker
+* Scans, previews and verifications moved out of the HTTP request. A request validates what it
+  can answer immediately and answers `202` with a job; a worker thread does the work.
+* The queue is a table, not a broker. Kyberlift is self-hosted and often one container; Redis or
+  a separate worker service would double the deployment for a queue that sees a handful of jobs.
+* A job is claimed with a conditional `UPDATE ... WHERE status = 'QUEUED'`, which is portable
+  across SQLite and PostgreSQL and safe with several workers; a test races three workers over six
+  jobs and checks each ran exactly once.
+* Validation stays synchronous wherever it is cheap, so mistakes get an immediate, specific HTTP
+  error instead of a failed job: access, unknown recipe, unknown finding ids, and a plan id that
+  is not the previewed one. Checks that need the work itself (the source changed since the
+  preview) are reported on the job. The worker re-checks the workspace allow-list, because the
+  list or the directory can change between queueing and running.
+* Progress is the worker's current step in words, with a count only when one is real. No
+  invented percentages.
+* A job found RUNNING at startup belonged to a process that died; it is failed as `interrupted`
+  rather than resumed, because a half-run verification cannot be trusted to continue.
+* This is a breaking change to three endpoints (201 with the result became 202 with a job),
+  acceptable before 1.0 and recorded in the changelog.
+* Not done: cancellation, per-user quotas, more than one worker thread by default. The sandbox
+  design calls for exactly this narrow queue between the API and whatever runs untrusted code.

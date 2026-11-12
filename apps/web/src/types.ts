@@ -97,3 +97,22 @@ export interface Me {
   role: Role;
   repositories: Record<string, Role>; // repository id -> granted role (non-admins)
 }
+
+export type JobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
+export interface Job {
+  id: string;
+  kind: "scan" | "preview" | "verify";
+  status: JobStatus;
+  repository_id: string;
+  worker: string | null;
+  step: string | null;
+  done: number | null;
+  total: number | null;
+  result_kind: string | null;
+  result_id: string | null;
+  error_code: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}

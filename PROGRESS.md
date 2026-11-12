@@ -55,6 +55,13 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   profile); `make demo` end-to-end script with a test; deployment guide; architecture overview;
   user guide split out of the README; README rewritten; CHANGELOG; ADR-022; `make help`;
   PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
+- Detection round: key methods, `crypto.Signer` variables, dot imports, `crypto/dsa`, JWT
+  signing methods and `net/http` TLS, by reading types off the source (ADR-023). Closed all 9
+  misses of the old benchmark, which is therefore now a regression set; a new held-out set
+  measures what remains.
+- Job queue: scans, previews and verifications run in a background worker with progress
+  (ADR-024, migration 0004, `/api/v1/jobs`); the dashboard follows the job. Checked on a live
+  server with the real worker thread: all three job kinds ran and verification PASSED.
 - First CI runs on GitHub (2026-11-12, owner's private repository): the container job passed
   (first x86-64 image build, scan/preview/verify PASSED inside it) and every test step passed,
   including PostgreSQL 16. `make audit` failed on pip 25.0.1 in CI's virtual environment, then the
@@ -75,9 +82,8 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
 
 ## Remaining
 Beyond the MVP, in priority order: a sandbox so verification can run on any repository
-(docs/security/sandbox-design.md); a job queue for scans and verification; more recipes (TLS
-certificates and signatures need ML-DSA support in the ecosystem first); type-aware analysis for
-method calls; other languages. Open security items: docs/security/security-review.md.
+(docs/security/sandbox-design.md); more recipes (TLS certificates and signatures need ML-DSA
+support in the ecosystem first); detection of types that cross files; other languages. Open security items: docs/security/security-review.md.
 
 ## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18, PostgreSQL 16)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
@@ -117,7 +123,8 @@ method calls; other languages. Open security items: docs/security/security-revie
   webhooks are still untested against real GitHub.
 - Dashboard: no per-finding selection in the planner (a recipe is previewed for all its ready
   findings); long operations show a busy label, not progress; not tested in Safari or Firefox.
-- API: scans and verification still run inside the request; login throttling is per process
+- Job queue: one worker thread, jobs run one at a time; no cancellation, no per-user quota, and
+  a job running during a restart is failed rather than resumed. Login throttling is per process
   and in memory (see the security review for all open items). Accounts are local to Kyberlift
   (no SSO).
 - No `apply` command: a verified patch reaches the repository only as a pull request (or by the

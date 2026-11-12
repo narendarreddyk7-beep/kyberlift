@@ -24,7 +24,7 @@ from kyberlift.migration_planner import build_plan
 from kyberlift.scanner import scan_path
 from typer.testing import CliRunner
 
-from ..conftest import EXAMPLES, api_client
+from ..conftest import EXAMPLES, api_client, start_scan
 
 KEY = "sk-test-very-secret-key-123"
 ECDH = next(f for f in scan_path(EXAMPLES / "classical-ecdh").findings if f.source_evidence.rule_id == "go-ecdh-curve")
@@ -203,7 +203,7 @@ def test_api_ai_endpoints(tmp_path):
     client = api_client(create_app(settings, ai_transport=httpx.MockTransport(rec)))
     assert client.get("/api/v1/ai/status").json()["configured"] is True
     rid = client.post("/api/v1/repositories", json={"name": "e", "path": str(ws / "classical-ecdh")}).json()["id"]
-    sid = client.post("/api/v1/scans", json={"repository_id": rid}).json()["id"]
+    sid = start_scan(client, rid)["id"]
     fid = client.get(f"/api/v1/scans/{sid}/findings").json()["items"][0]["finding_id"]
     out = client.post("/api/v1/ai/explain", json={"scan_id": sid, "finding_id": fid, "include_code": True}).json()
     assert out["ai_used"] and out["code_sent"] and "curve := ecdh.P256()" in rec.body["messages"][1]["content"]
@@ -214,7 +214,7 @@ def test_api_ai_endpoints(tmp_path):
     upgrade(url2)
     off = api_client(create_app(Settings(database_url=url2, workspaces=(ws.resolve(),))))
     rid2 = off.post("/api/v1/repositories", json={"name": "e", "path": str(ws / "classical-ecdh")}).json()["id"]
-    sid2 = off.post("/api/v1/scans", json={"repository_id": rid2}).json()["id"]
+    sid2 = start_scan(off, rid2)["id"]
     res = off.post("/api/v1/ai/explain", json={"scan_id": sid2, "finding_id": fid}).json()
     assert res["ai_used"] is False and res["deterministic"]["risk_level"] == "HIGH"
 

@@ -102,8 +102,12 @@ If GitHub should send webhooks, the webhook URL must be reachable from GitHub an
 must be in `KYBERLIFT_ALLOWED_HOSTS`. Webhooks are optional: pull requests are created without
 them, and only review status updates depend on them.
 
-Scans and verification run inside the request. Configure the proxy's upstream timeout to at least
-5 minutes, or large repositories will time out at the proxy while the scan continues.
+Scans and verification run in a background worker inside the API process, so requests answer
+quickly and no long proxy timeout is needed. The worker is one thread: jobs run one at a time, in
+the order they were queued. Restarting the API fails any job that was running (it is reported as
+`interrupted` and can simply be started again); queued jobs are kept and run after the restart.
+Set `KYBERLIFT_RUN_WORKER=false` only on an extra API process that should serve requests without
+running jobs.
 
 ## Configuration
 
@@ -119,6 +123,7 @@ All settings are environment variables; `.env.example` lists every one with its 
 | `KYBERLIFT_CORS_ORIGINS` | only for a dashboard served from a different origin |
 | `KYBERLIFT_GITHUB_*` | optional GitHub App (see `docs/security/github-app.md`) |
 | `KYBERLIFT_AI_*` | optional AI explanations (see `docs/security/ai-assistant.md`) |
+| `KYBERLIFT_RUN_WORKER` | `false` to serve requests without running background jobs (default `true`) |
 | `KYBERLIFT_GO_ANALYZER` | prebuilt analyzer binary (the image sets this) |
 
 Secrets (`KYBERLIFT_API_TOKEN`, the GitHub private key file, AI API keys, `POSTGRES_PASSWORD`)

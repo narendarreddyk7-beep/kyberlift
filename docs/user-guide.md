@@ -170,10 +170,11 @@ make api          # applies migrations, then serves http://127.0.0.1:8000 (docs 
 |---|---|---|
 | GET | `/api/v1/health` | status, version, database, auth mode |
 | POST, GET | `/api/v1/repositories`, `/{id}` | register a directory inside an approved workspace; list; read |
-| POST, GET | `/api/v1/scans`, `/{id}`, `/{id}/findings`, `/{id}/cbom` | run a scan by repository id; results; validated CBOM |
-| POST | `/api/v1/migrations/preview` | plan and dry-run a recipe (stores plan and preview) |
+| POST, GET | `/api/v1/scans`, `/{id}`, `/{id}/findings`, `/{id}/cbom` | queue a scan by repository id (answers 202 with a job); results; validated CBOM |
+| POST | `/api/v1/migrations/preview` | queue a plan and dry-run of a recipe (202 with a job) |
 | GET | `/api/v1/migrations/{id}` | plan, proposed diff, state |
-| POST | `/api/v1/migrations/{id}/verify` | approve the previewed plan id, prepare and verify the patch |
+| POST | `/api/v1/migrations/{id}/verify` | approve the previewed plan id and queue the patch and its verification (202 with a job) |
+| GET | `/api/v1/jobs`, `/api/v1/jobs/{id}` | queued and finished jobs; one job's status, current step and result |
 | GET | `/api/v1/verifications/{id}`, `/api/v1/evidence/{id}` | verification result, evidence files |
 | GET | `/api/v1/recipes` | available recipes |
 
@@ -191,8 +192,14 @@ Safety properties, all enforced on the server and covered by tests:
 - Requests whose `Host` is not in `KYBERLIFT_ALLOWED_HOSTS` (default: loopback names) are refused,
   which stops DNS-rebinding attacks. State-changing requests from a browser must carry the
   `X-Kyberlift-Request` header, which other sites cannot add. Bodies over 2 MB are refused.
-- Scans and verification run inside the request (no background jobs yet), so large repositories
-  will make requests slow.
+- Scans, previews and verifications run in a background worker, not in the request. The request
+  checks what it can answer at once (access, whether the recipe and finding ids exist, whether
+  the plan id is the previewed one) and then answers `202` with a job. Poll
+  `/api/v1/jobs/{id}` until `status` is `SUCCEEDED` or `FAILED`; a finished job carries
+  `result_kind` and `result_id` (a scan, migration or verification to fetch), a failed one
+  `error_code` and `error`. While it runs, `step` says what the worker is doing, with `done` and
+  `total` only when there is a real count. Jobs are visible only to users with access to the
+  repository. A job interrupted by a restart is marked failed (`interrupted`), not left running.
 - Account routes (`/api/v1/auth/*`, `/api/v1/users`) are listed in the OpenAPI document at
   `/api/docs` and in `docs/api/openapi.json`.
 

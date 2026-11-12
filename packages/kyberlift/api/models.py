@@ -47,6 +47,33 @@ class ScanRun(Base):
     findings: Mapped[list[CryptoFinding]] = relationship(back_populates="scan", cascade="all, delete-orphan")
 
 
+class Job(Base):
+    """A unit of slow work (a scan, a preview, a verification) run by a background worker.
+
+    Running these inside the HTTP request made large repositories time out behind a proxy.
+    The request now validates and enqueues; the worker does the work and records the outcome.
+    """
+
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # scan | preview | verify
+    status: Mapped[str] = mapped_column(String(20), index=True)  # QUEUED | RUNNING | SUCCEEDED | FAILED
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    request: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    step: Mapped[str | None] = mapped_column(String(200), nullable=True)  # what it is doing now
+    done: Mapped[int | None] = mapped_column(Integer, nullable=True)  # units finished, when countable
+    total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    result_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)  # scan | migration | verification
+    result_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    worker: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class CryptoFinding(Base):
     __tablename__ = "crypto_findings"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)

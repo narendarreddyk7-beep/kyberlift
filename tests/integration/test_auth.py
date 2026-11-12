@@ -21,7 +21,7 @@ from kyberlift.api.db import make_engine, make_session_factory, upgrade
 from kyberlift.api.models import AuditEvent, UserSession
 from sqlalchemy import select
 
-from ..conftest import EXAMPLES, api_client
+from ..conftest import EXAMPLES, api_client, run_job, start_scan
 
 V1 = "/api/v1"
 PASSWORD = "correct horse battery"
@@ -62,8 +62,8 @@ def setup_two_repos(app, db):
     ws = app.state.settings.workspaces[0]
     a = local.post(f"{V1}/repositories", json={"name": "a", "path": str(ws / "classical-tls")}).json()["id"]
     b = local.post(f"{V1}/repositories", json={"name": "b", "path": str(ws / "symmetric-only")}).json()["id"]
-    sa = local.post(f"{V1}/scans", json={"repository_id": a}).json()["id"]
-    sb = local.post(f"{V1}/scans", json={"repository_id": b}).json()["id"]
+    sa = start_scan(local, a)["id"]
+    sb = start_scan(local, b)["id"]
     users(db, ("root", "admin"), ("vera", "viewer"), ("otto", "operator"), ("ivy", "viewer"))
     with db() as s:
         grant(s, find_user(s, "vera"), a, Role.VIEWER)
@@ -254,11 +254,11 @@ def test_operator_works_on_granted_repository_only(env):
     app, _, db = env
     a, b, _, _ = setup_two_repos(app, db)
     otto = signed_in(app, "otto")
-    assert otto.post(f"{V1}/scans", json={"repository_id": a}).status_code == 201
+    assert otto.post(f"{V1}/scans", json={"repository_id": a}).status_code == 202
     assert otto.post(f"{V1}/scans", json={"repository_id": b}).status_code == 404
     r = otto.post(f"{V1}/migrations/preview", json={"repository_id": a, "recipe_id": "go-tls-pq-readiness"})
-    assert r.status_code == 201
-    mig = r.json()
+    assert r.status_code == 202
+    mig = {"id": run_job(otto, r)["result_id"]}
     assert otto.get(f"{V1}/migrations/{mig['id']}").status_code == 200
     assert signed_in(app, "vera").get(f"{V1}/migrations/{mig['id']}").status_code == 200  # viewer can read
     with db() as s:

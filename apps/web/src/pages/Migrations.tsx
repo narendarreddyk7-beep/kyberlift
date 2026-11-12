@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api";
+import { api, ApiError, awaitJob, jobLabel } from "../api";
 import { NotAllowed, useCan } from "../auth";
 import type { Migration } from "../types";
 import { Button, Code, Confirm, Diff, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
@@ -16,6 +16,7 @@ function Planner({ repositoryId, scanId }: { repositoryId: string; scanId: strin
   const plan = useApi(() => api.plan(scanId), [scanId]);
   const recipes = useApi(api.recipes);
   const [busy, setBusy] = useState("");
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState<ApiError>();
   const navigate = useNavigate();
   const canPreview = useCan("operator", repositoryId);
@@ -24,10 +25,12 @@ function Planner({ repositoryId, scanId }: { repositoryId: string; scanId: strin
     setBusy(recipeId);
     setError(undefined);
     try {
-      navigate(`/migrations/${(await api.preview(repositoryId, recipeId)).id}`);
+      const job = await awaitJob(await api.preview(repositoryId, recipeId), (j) => setProgress(jobLabel(j)));
+      navigate(`/migrations/${job.result_id}`);
     } catch (err) {
       setError(err as ApiError);
       setBusy("");
+      setProgress("");
     }
   }
 
@@ -45,7 +48,7 @@ function Planner({ repositoryId, scanId }: { repositoryId: string; scanId: strin
               <Panel key={r.recipe_id} title={r.name} aside={!canPreview ? <NotAllowed need="operator" action="Previewing" /> :
                 <Button onClick={() => preview(r.recipe_id)} disabled={!!busy || ready === 0}
                   title={ready === 0 ? "No finding is ready for this recipe; see the reasons below." : undefined}>
-                  {busy === r.recipe_id ? "Preparing preview…" : `Preview the diff for ${ready} finding${ready === 1 ? "" : "s"}`}
+                  {busy === r.recipe_id ? progress || "Preparing preview…" : `Preview the diff for ${ready} finding${ready === 1 ? "" : "s"}`}
                 </Button>}>
                 <p className={`text-sm text-muted ${params.get("recipe") === r.recipe_id ? "font-medium" : ""}`}>{r.transformation.summary}</p>
                 {items.map((i) => (
@@ -113,7 +116,7 @@ export function PlannerPage() {
   );
 }
 
-export function MigrationView({ m, onVerify, busy }: { m: Migration; onVerify: () => void; busy: boolean }) {
+export function MigrationView({ m, onVerify, busy, progress = "" }: { m: Migration; onVerify: () => void; busy: boolean; progress?: string }) {
   const [asking, setAsking] = useState(false);
   const p = m.patch;
   const allowed = useCan("operator", m.repository_id);
@@ -132,7 +135,7 @@ export function MigrationView({ m, onVerify, busy }: { m: Migration; onVerify: (
       {p.status === "FAILED" && <Empty title="No patch was produced because an engine check failed." />}
       {p.applied.length > 0 && (
         <Panel title="Proposed changes" aside={canVerify
-          ? !allowed ? <NotAllowed need="operator" action="Approving" /> : <Button onClick={() => setAsking(true)} disabled={busy}>{busy ? "Verifying…" : "Approve plan and verify"}</Button>
+          ? !allowed ? <NotAllowed need="operator" action="Approving" /> : <Button onClick={() => setAsking(true)} disabled={busy}>{busy ? progress || "Verifying…" : "Approve plan and verify"}</Button>
           : m.verification_ids[0] && <Link to={`/verifications/${m.verification_ids[0]}`}>See verification result</Link>}>
           {p.applied.map((a) => (
             <div key={a.finding_id} className="mb-3 text-sm">
@@ -187,16 +190,20 @@ export function MigrationPage() {
   const { id = "" } = useParams();
   const state = useApi(() => api.migration(id), [id]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState<ApiError>();
   const navigate = useNavigate();
   async function verify(m: Migration) {
     setBusy(true);
     setError(undefined);
     try {
-      navigate(`/verifications/${(await api.verify(m.id, m.plan_id)).id}`);
+      // Verification builds and tests the code, so it can take a while; the job reports each step.
+      const job = await awaitJob(await api.verify(m.id, m.plan_id), (j) => setProgress(jobLabel(j)));
+      navigate(`/verifications/${job.result_id}`);
     } catch (err) {
       setError(err as ApiError);
       setBusy(false);
+      setProgress("");
     }
   }
   return (
@@ -205,7 +212,7 @@ export function MigrationPage() {
         <Page title="Migration preview" lead={<>Recipe <Code>{m.recipe_id}</Code>, plan <Code>{m.plan_id}</Code>, created {when(m.created_at)}</>}
           actions={<Tag value={m.patch.status === "PREPARED" ? m.state : m.patch.status} />}>
           {error && <ErrorNote error={error} />}
-          <MigrationView m={m} onVerify={() => verify(m)} busy={busy} />
+          <MigrationView m={m} onVerify={() => verify(m)} busy={busy} progress={progress} />
         </Page>
       )}
     </Load>

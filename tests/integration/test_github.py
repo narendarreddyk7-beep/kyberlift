@@ -33,7 +33,7 @@ from kyberlift.scanner import scan_path
 from kyberlift.verifier import VerificationStatus, verify_patch
 from kyberlift.verifier.engine import Verification
 
-from ..conftest import EXAMPLES, api_client
+from ..conftest import EXAMPLES, api_client, preview, verify
 from ..fake_github import INSTALLATION_TOKEN, FakeGitHub
 
 V1 = "/api/v1"
@@ -260,8 +260,8 @@ def api(tmp_path, keys):
 
 def verified_migration(client, ws):
     rid = client.post(f"{V1}/repositories", json={"name": "demo", "path": str(ws / "classical-tls")}).json()["id"]
-    m = client.post(f"{V1}/migrations/preview", json={"repository_id": rid, "recipe_id": "go-tls-pq-readiness"}).json()
-    v = client.post(f"{V1}/migrations/{m['id']}/verify", json={"approve_plan_id": m["plan_id"]}).json()
+    m = preview(client, rid, "go-tls-pq-readiness")
+    v = client.get(f"{V1}/verifications/{verify(client, m['id'], m['plan_id'])['result_id']}").json()
     assert v["status"] == "PASSED"
     return m, v
 
@@ -364,7 +364,7 @@ def test_api_without_github_configuration(tmp_path):
 def test_unverified_migration_cannot_become_a_pull_request(api):
     client, fake, ws = api
     rid = client.post(f"{V1}/repositories", json={"name": "demo", "path": str(ws / "classical-tls")}).json()["id"]
-    m = client.post(f"{V1}/migrations/preview", json={"repository_id": rid, "recipe_id": "go-tls-pq-readiness"}).json()
+    m = preview(client, rid, "go-tls-pq-readiness")
     r = client.post(
         f"{V1}/migrations/{m['id']}/pull-request",
         json={"verification_id": "nope", "github_repository": REPO, "approve": True},

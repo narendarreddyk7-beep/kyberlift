@@ -3,9 +3,8 @@ and that path must resolve inside an approved workspace."""
 
 # No `from __future__ import annotations` here: FastAPI must see the real Annotated dependency types.
 
-import tempfile
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -19,11 +18,13 @@ from kyberlift import __version__
 from kyberlift.ai_assistant import Assistant, make_provider
 from kyberlift.api.app import ApiError
 from kyberlift.api.auth import Principal, Role
-from kyberlift.api.config import Settings
+from kyberlift.api.config import WORKSPACE_STATUS, Settings, WorkspaceError, check_workspace_path
+from kyberlift.api.jobs import JobKind, JobStatus, enqueue, job_out
 from kyberlift.api.models import (
     AuditEvent,
     CryptoFinding,
     EvidenceArtifact,
+    Job,
     MigrationPlanRow,
     PatchRun,
     PullRequestRow,
@@ -42,20 +43,13 @@ from kyberlift.github_integration import (
 )
 from kyberlift.migration_planner import InvalidTransition, build_plan, transition
 from kyberlift.patch_engine import (
-    PatchError,
-    PatchNotApproved,
     PatchStatus,
-    PatchUsageError,
-    generate_patch,
-    write_artifacts,
 )
 from kyberlift.patch_engine.engine import Patch
-from kyberlift.patch_engine.workspace import sha256_bytes
 from kyberlift.recipe_engine import load_recipes
 from kyberlift.risk_engine import DataSensitivity, Exposure, RiskContext, assess, build_report, render_markdown
-from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
+from kyberlift.scanner import scan_path
 from kyberlift.schema import MigrationStatus, RiskLevel, ScanResult
-from kyberlift.verifier import verify_patch
 from kyberlift.verifier.engine import Verification
 
 _STRICT = ConfigDict(extra="forbid")
@@ -142,6 +136,24 @@ class DisableIn(BaseModel):
     disabled: bool
 
 
+class JobOut(BaseModel):
+    id: str
+    kind: str
+    status: str
+    repository_id: str
+    worker: str | None
+    step: str | None
+    done: int | None
+    total: int | None
+    result_kind: str | None
+    result_id: str | None
+    error_code: str | None
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class VerifyIn(BaseModel):
     model_config = _STRICT
     approve_plan_id: str = Field(description="Id of the plan shown by the preview. Sending it is the approval.")
@@ -174,27 +186,11 @@ class VerificationOut(BaseModel):
 
 
 def resolve_workspace_path(raw: str, settings: Settings) -> Path:
-    """Return the real path of a directory inside an approved workspace, or refuse.
-
-    ``resolve()`` follows symlinks first, so a link inside a workspace that points
-    outside it is rejected, as are ``..`` segments and relative paths.
-    """
-    if "\0" in raw:
-        raise ApiError(422, "invalid_path", "The path is not valid.")
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        raise ApiError(422, "invalid_path", "The path must be absolute.")
-    if not settings.workspaces:
-        raise ApiError(403, "no_workspaces", "No approved workspace is configured (KYBERLIFT_WORKSPACES).")
+    """HTTP wrapper around the shared check in config.py."""
     try:
-        real = candidate.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise ApiError(422, "invalid_path", "The path does not exist.") from exc
-    if not real.is_dir():
-        raise ApiError(422, "invalid_path", "The path is not a directory.")
-    if not any(real == root or real.is_relative_to(root) for root in settings.workspaces):
-        raise ApiError(403, "outside_workspace", "The path is outside the approved workspaces.")
-    return real
+        return check_workspace_path(raw, settings)
+    except WorkspaceError as exc:
+        raise ApiError(WORKSPACE_STATUS.get(exc.code, 422), exc.code, str(exc)) from exc
 
 
 def build_router(
@@ -299,33 +295,15 @@ def build_router(
 
     # ---- scans -----------------------------------------------------------
 
-    @router.post("/scans", status_code=201, tags=["scans"])
-    def start_scan(body: ScanIn, db: Db, who: Who) -> ScanOut:
+    @router.post("/scans", status_code=202, tags=["scans"])
+    def start_scan(body: ScanIn, db: Db, who: Who) -> JobOut:
+        """Queue a scan. The work happens in a background worker; poll the job for the result."""
         repo = repo_for(db, who, body.repository_id, Role.OPERATOR)
-        run = ScanRun(repository_id=repo.id, status="FAILED", stats={})
-        db.add(run)
-        db.flush()
-        try:
-            result = scan_path(repo_path(repo), repository_id=repo.scanner_repository_id)
-        except (ScanInputError, AnalyzerError) as exc:
-            run.error, run.completed_at = str(exc), datetime.now(UTC)
-            audit(db, who, "scan.failed", "scan", run.id, error=str(exc))
-            db.commit()
-            raise ApiError(502 if isinstance(exc, AnalyzerError) else 409, "scan_failed", str(exc)) from exc
-        run.status, run.completed_at = "COMPLETED", result.completed_at
-        run.findings_total, run.stats = result.stats.findings_total, result.stats.model_dump()
-        run.result = result.model_dump(mode="json")
-        for f in result.findings:
-            db.add(CryptoFinding(
-                scan_id=run.id, repository_id=repo.id, finding_id=f.finding_id, fingerprint=f.fingerprint,
-                file_path=f.file_path, start_line=f.start_line, end_line=f.end_line, algorithm=f.algorithm,
-                cryptographic_purpose=f.cryptographic_purpose.value, library=f.library,
-                quantum_relevance=f.quantum_relevance.value, risk_level=f.risk_level.value,
-                confidence=f.confidence.value, migration_status=f.migration_status.value, data=f.model_dump(mode="json"),
-            ))  # fmt: skip
-        audit(db, who, "scan.completed", "scan", run.id, findings=result.stats.findings_total)
+        repo_path(repo)  # fail now, not in the worker, if the path is no longer allowed
+        job = enqueue(db, JobKind.SCAN, repo.id, who.name, {})
+        audit(db, who, "scan.queued", "job", job.id, repository_id=repo.id)
         db.commit()
-        return scan_out(run)
+        return JobOut(**job_out(job))
 
     @router.get("/scans", tags=["scans"])
     def list_scans(
@@ -389,72 +367,77 @@ def build_router(
         db.flush()
         return run
 
-    @router.post("/migrations/preview", status_code=201, tags=["migrations"])
-    def preview_migration(body: PreviewIn, db: Db, who: Who) -> MigrationOut:
-        """Plan and dry-run a recipe. Nothing is written to the repository and no approval is recorded."""
+    @router.post("/migrations/preview", status_code=202, tags=["migrations"])
+    def preview_migration(body: PreviewIn, db: Db, who: Who) -> JobOut:
+        """Queue a plan and dry-run of a recipe. Nothing is written to the repository."""
         repo = repo_for(db, who, body.repository_id, Role.OPERATOR)
         if body.recipe_id not in load_recipes():
             raise ApiError(422, "unknown_recipe", f"Unknown recipe. Available: {', '.join(load_recipes())}.")
-        path = repo_path(repo)
-        try:
-            patch = generate_patch(path, body.recipe_id, preview=True, finding_ids=body.finding_ids)
-        except PatchUsageError as exc:
-            raise ApiError(422, "invalid_selection", str(exc)) from exc
-        except (PatchError, AnalyzerError, ScanInputError) as exc:
-            raise ApiError(409, "preview_failed", str(exc)) from exc
-        run = store_patch(db, repo, path, body.recipe_id, patch)
-        audit(db, who, "migration.previewed", "migration", run.id, recipe=body.recipe_id, status=patch.status.value)
+        if body.finding_ids:
+            known = set(db.scalars(select(CryptoFinding.finding_id).where(
+                CryptoFinding.repository_id == repo.id, CryptoFinding.finding_id.in_(body.finding_ids)
+            )).all())  # fmt: skip
+            unknown = [f for f in body.finding_ids if f not in known]
+            if unknown:
+                detail = "No finding of this repository has the id %r. Run a scan and select ids from its findings."
+                raise ApiError(422, "invalid_selection", detail % unknown[0])
+        repo_path(repo)
+        job = enqueue(db, JobKind.PREVIEW, repo.id, who.name,
+                      {"recipe_id": body.recipe_id, "finding_ids": body.finding_ids})  # fmt: skip
+        audit(db, who, "migration.preview_queued", "job", job.id, recipe=body.recipe_id)
         db.commit()
-        return migration_out(db, run)
+        return JobOut(**job_out(job))
 
     @router.get("/migrations/{migration_id}", tags=["migrations"])
     def get_migration(migration_id: str, db: Db, who: Who) -> MigrationOut:
         return migration_out(db, migration_for(db, who, migration_id))
 
-    @router.post("/migrations/{migration_id}/verify", status_code=201, tags=["migrations"])
-    def verify_migration(migration_id: str, body: VerifyIn, db: Db, who: Who) -> VerificationOut:
-        """Approve the previewed plan, prepare the patch and verify it in an isolated copy.
+    @router.post("/migrations/{migration_id}/verify", status_code=202, tags=["migrations"])
+    def verify_migration(migration_id: str, body: VerifyIn, db: Db, who: Who) -> JobOut:
+        """Approve the previewed plan and queue the patch and its verification.
 
         Code is executed only for Kyberlift's own fixtures; other sources come back BLOCKED.
         """
         run = migration_for(db, who, migration_id, Role.OPERATOR)
         if run.status != PatchStatus.PREPARED.value:
             raise ApiError(409, "nothing_to_verify", "This migration has no prepared change to verify.")
+        plan_row = db.get(MigrationPlanRow, run.migration_plan_id)
+        if plan_row is not None and body.approve_plan_id != plan_row.plan_id:
+            # The worker checks this again against freshly generated state; this is the fast answer
+            # for the common mistake of approving an id that was never previewed here.
+            raise ApiError(409, "plan_not_approved",
+                           "That plan id is not the one previewed for this migration.")  # fmt: skip
         repo = get_or_404(db, Repository, run.repository_id, "Repository")
-        path = repo_path(repo)
-        try:
-            patch = generate_patch(path, run.recipe_id, approved_plan_id=body.approve_plan_id,
-                                   finding_ids=[a["finding_id"] for a in run.data["applied"]])  # fmt: skip
-        except PatchNotApproved as exc:
-            raise ApiError(409, "plan_not_approved", str(exc)) from exc
-        except (PatchError, AnalyzerError, ScanInputError) as exc:
-            raise ApiError(409, "patch_failed", str(exc)) from exc
-        if patch.status is not PatchStatus.PREPARED or patch.patch_sha256 != run.patch_sha256:
-            raise ApiError(409, "source_changed", "The source no longer produces the previewed patch. Preview again.")
-        audit(db, who, "migration.plan_approved", "migration", run.id, plan_id=body.approve_plan_id)
-        with tempfile.TemporaryDirectory(prefix="kyberlift-api-") as tmp:
-            out = Path(tmp) / "patch"
-            write_artifacts(patch, out)
-            verification = verify_patch(path, out)
-            artifacts = {
-                p.relative_to(out).as_posix(): p.read_text(encoding="utf-8")
-                for p in sorted(out.rglob("*"))
-                if p.is_file()
-            }
-        run.preview, run.state, run.data = False, verification.state.value, patch.model_dump(mode="json")
-        report = verification.model_dump_json(indent=2)
-        row = VerificationRun(patch_run_id=run.id, status=verification.status.value, state=verification.state.value,
-                              executed_at=verification.executed_at, data=verification.model_dump(mode="json"))  # fmt: skip
-        db.add(row)
-        db.flush()
-        db.add(EvidenceArtifact(verification_run_id=row.id, kind="evidence-report", name="evidence.json",
-                                sha256=sha256_bytes(report.encode()), content=report))  # fmt: skip
-        for name, content in artifacts.items():
-            db.add(EvidenceArtifact(verification_run_id=row.id, kind="patch-file", name=name,
-                                    sha256=sha256_bytes(content.encode()), content=content))  # fmt: skip
-        audit(db, who, "verification.completed", "verification", row.id, status=verification.status.value)
+        repo_path(repo)
+        job = enqueue(db, JobKind.VERIFY, repo.id, who.name,
+                      {"migration_id": run.id, "approve_plan_id": body.approve_plan_id})  # fmt: skip
+        audit(db, who, "verification.queued", "job", job.id, migration_id=run.id)
         db.commit()
-        return verification_out(db, row)
+        return JobOut(**job_out(job))
+
+    # ---- jobs ------------------------------------------------------------
+
+    @router.get("/jobs/{job_id}", tags=["jobs"])
+    def get_job(job_id: str, db: Db, who: Who) -> JobOut:
+        job = get_or_404(db, Job, job_id, "Job")
+        need(who, job.repository_id, Role.VIEWER, "Job")
+        return JobOut(**job_out(job))
+
+    @router.get("/jobs", tags=["jobs"])
+    def list_jobs(
+        db: Db,
+        who: Who,
+        repository_id: str | None = None,
+        active: bool = False,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> list[JobOut]:
+        q = select(Job).where(Job.repository_id.in_(visible_repo_ids(db, who)))
+        if repository_id:
+            q = q.where(Job.repository_id == repository_id)
+        if active:
+            q = q.where(Job.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]))
+        rows = db.scalars(q.order_by(Job.created_at.desc()).limit(limit)).all()
+        return [JobOut(**job_out(j)) for j in rows]
 
     def verification_out(db: Session, v: VerificationRun) -> VerificationOut:
         ev = db.scalars(

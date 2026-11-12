@@ -317,3 +317,49 @@ describe("accounts", () => {
     expect(calls.some((c) => c.url.endsWith("/auth/logout") && c.init?.method === "POST")).toBe(true);
   });
 });
+
+describe("background jobs", () => {
+  const REPO = { id: "r1", name: "demo", path: "/w/demo", created_at: "2026-01-01T00:00:00Z", scan_count: 0, last_scan_id: null };
+  const job = (over: Record<string, unknown>) => ({
+    id: "job-1", kind: "scan", status: "QUEUED", repository_id: "r1", worker: null, step: null,
+    done: null, total: null, result_kind: null, result_id: null, error_code: null, error: null,
+    created_at: "2026-01-01T00:00:00Z", started_at: null, finished_at: null, ...over,
+  });
+
+  it("follows a queued scan to the end and then reloads", async () => {
+    const states = [
+      job({ status: "QUEUED" }),
+      job({ status: "RUNNING", step: "reading source files" }),
+      job({ status: "RUNNING", step: "storing findings", done: 1, total: 2 }),
+      job({ status: "SUCCEEDED", result_kind: "scan", result_id: "scan-9" }),
+    ];
+    let polls = 0;
+    const calls = mockApi({
+      "/auth/me": { authenticated: true, mode: "local", name: "local", role: "admin", repositories: {} },
+      "/repositories/r1": REPO,
+      "/scans": (init?: RequestInit) => (init?.method === "POST" ? states[0] : []),
+      "/jobs/job-1": () => states[Math.min(++polls, states.length - 1)],
+    });
+    at("/repositories/r1");
+    await userEvent.click(await screen.findByRole("button", { name: "Start a scan" }));
+    // The button reports the worker's own words, including the real count.
+    expect(await screen.findByRole("button", { name: /Reading source files/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Storing findings \(1 of 2\)/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start a scan" })).toBeEnabled(), { timeout: 5000 });
+    expect(calls.filter((c) => c.url.includes("/jobs/job-1")).length).toBeGreaterThan(1);
+    // It reloaded the scan list once the job finished.
+    expect(calls.filter((c) => c.url.includes("/scans?repository_id=r1")).length).toBeGreaterThan(1);
+  }, 20000);
+
+  it("shows the reason a job failed, not a generic error", async () => {
+    mockApi({
+      "/auth/me": { authenticated: true, mode: "local", name: "local", role: "admin", repositories: {} },
+      "/repositories/r1": REPO,
+      "/scans": (init?: RequestInit) => (init?.method === "POST" ? job({ status: "QUEUED" }) : []),
+      "/jobs/job-1": job({ status: "FAILED", error_code: "invalid_path", error: "The path does not exist." }),
+    });
+    at("/repositories/r1");
+    await userEvent.click(await screen.findByRole("button", { name: "Start a scan" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The path does not exist.");
+  }, 20000);
+});

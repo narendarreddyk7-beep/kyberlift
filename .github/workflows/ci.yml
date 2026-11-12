@@ -78,12 +78,27 @@ jobs:
           curl -fsS http://127.0.0.1:8000/api/v1/health
       - name: sign in, scan, preview and verify a mounted example
         run: |
+          API=http://127.0.0.1:8000/api/v1
           H='-H X-Kyberlift-Request:1 -H Content-Type:application/json'
-          curl -fsS -c jar $H -X POST http://127.0.0.1:8000/api/v1/auth/login -d '{"username":"ci","password":"ci-password-not-secret"}'
-          REPO=$(curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/repositories -d '{"name":"classical-tls","path":"/workspaces/classical-tls"}' | jq -r .id)
-          curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/scans -d "{\"repository_id\":\"$REPO\"}" | jq -e '.status == "COMPLETED"'
-          M=$(curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/migrations/preview -d "{\"repository_id\":\"$REPO\",\"recipe_id\":\"go-tls-pq-readiness\"}")
-          curl -fsS -b jar $H -X POST "http://127.0.0.1:8000/api/v1/migrations/$(echo "$M" | jq -r .id)/verify" \
-            -d "{\"approve_plan_id\":\"$(echo "$M" | jq -r .plan_id)\"}" | jq -e '.status == "PASSED"'
+          # Slow work is queued: follow the job until the worker in the container finishes it.
+          follow() {
+            for i in $(seq 1 120); do
+              J=$(curl -fsS -b jar $H "$API/jobs/$1")
+              case "$(echo "$J" | jq -r .status)" in
+                SUCCEEDED) echo "$J" | jq -r .result_id; return 0 ;;
+                FAILED) echo "$J" >&2; return 1 ;;
+              esac
+              sleep 1
+            done
+            echo "job $1 did not finish" >&2; return 1
+          }
+          curl -fsS -c jar $H -X POST $API/auth/login -d '{"username":"ci","password":"ci-password-not-secret"}'
+          REPO=$(curl -fsS -b jar $H -X POST $API/repositories -d '{"name":"classical-tls","path":"/workspaces/classical-tls"}' | jq -r .id)
+          SCAN=$(follow "$(curl -fsS -b jar $H -X POST $API/scans -d "{\"repository_id\":\"$REPO\"}" | jq -r .id)")
+          curl -fsS -b jar $H "$API/scans/$SCAN" | jq -e '.status == "COMPLETED" and .findings_total == 2'
+          MIG=$(follow "$(curl -fsS -b jar $H -X POST $API/migrations/preview -d "{\"repository_id\":\"$REPO\",\"recipe_id\":\"go-tls-pq-readiness\"}" | jq -r .id)")
+          PLAN=$(curl -fsS -b jar $H "$API/migrations/$MIG" | jq -r .plan_id)
+          VER=$(follow "$(curl -fsS -b jar $H -X POST "$API/migrations/$MIG/verify" -d "{\"approve_plan_id\":\"$PLAN\"}" | jq -r .id)")
+          curl -fsS -b jar $H "$API/verifications/$VER" | jq -e '.status == "PASSED"'
       - if: always()
         run: docker compose logs api

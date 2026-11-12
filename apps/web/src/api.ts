@@ -64,7 +64,8 @@ export const api = {
   repository: (id: string) => request<T.Repository>(`/repositories/${id}`),
   registerRepository: (name: string, path: string) => post<T.Repository>("/repositories", { name, path }),
   scans: (repositoryId?: string) => request<T.Scan[]>(`/scans${qs({ repository_id: repositoryId })}`),
-  startScan: (repositoryId: string) => post<T.Scan>("/scans", { repository_id: repositoryId }),
+  startScan: (repositoryId: string) => post<T.Job>("/scans", { repository_id: repositoryId }),
+  job: (id: string) => request<T.Job>(`/jobs/${id}`),
   findings: (repositoryId?: string) => request<{ total: number; items: T.Finding[] }>(`/findings${qs({ repository_id: repositoryId })}`),
   finding: (scanId: string, findingId: string) => request<T.FindingDetail>(`/scans/${scanId}/findings/${findingId}`),
   graph: (scanId: string) => request<T.Graph>(`/scans/${scanId}/graph`),
@@ -72,8 +73,8 @@ export const api = {
   recipes: () => request<T.Recipe[]>("/recipes"),
   migrations: () => request<T.MigrationSummary[]>("/migrations"),
   migration: (id: string) => request<T.Migration>(`/migrations/${id}`),
-  preview: (repositoryId: string, recipeId: string) => post<T.Migration>("/migrations/preview", { repository_id: repositoryId, recipe_id: recipeId }),
-  verify: (migrationId: string, planId: string) => post<T.Verification>(`/migrations/${migrationId}/verify`, { approve_plan_id: planId }),
+  preview: (repositoryId: string, recipeId: string) => post<T.Job>("/migrations/preview", { repository_id: repositoryId, recipe_id: recipeId }),
+  verify: (migrationId: string, planId: string) => post<T.Job>(`/migrations/${migrationId}/verify`, { approve_plan_id: planId }),
   verifications: () => request<T.VerificationSummary[]>("/verifications"),
   verification: (id: string) => request<T.Verification>(`/verifications/${id}`),
   evidence: (id: string) => request<{ name: string; content: string; sha256: string }>(`/evidence/${id}`),
@@ -99,4 +100,29 @@ export function download(name: string, content: string, type = "application/json
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+/** Scans, previews and verifications run in a background worker, so the browser follows the job
+ * rather than holding a request open. Resolves with the finished job, or throws the job's error. */
+export async function awaitJob(start: T.Job, onProgress?: (job: T.Job) => void, intervalMs = 700): Promise<T.Job> {
+  let job = start;
+  onProgress?.(job);
+  while (job.status === "QUEUED" || job.status === "RUNNING") {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    job = await api.job(job.id);
+    onProgress?.(job);
+  }
+  if (job.status === "FAILED") {
+    throw new ApiError(409, job.error_code ?? "job_failed", job.error ?? "The job failed without a reason.");
+  }
+  return job;
+}
+
+/** What to show while a job runs: the worker's own words, plus a count when there is a real one. */
+export function jobLabel(job: T.Job | undefined): string {
+  if (!job) return "Starting…";
+  if (job.status === "QUEUED") return "Waiting for a worker…";
+  const step = job.step ?? "Working…";
+  const counted = job.total ? ` (${job.done ?? 0} of ${job.total})` : "";
+  return step.charAt(0).toUpperCase() + step.slice(1) + counted;
 }
