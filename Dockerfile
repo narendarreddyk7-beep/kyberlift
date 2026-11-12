@@ -47,7 +47,9 @@ COPY packages/ packages/
 COPY infrastructure/ infrastructure/
 COPY go/analyzer/ go/analyzer/
 COPY examples/go/ examples/go/
-RUN pip install --no-cache-dir -e ".[postgres]"
+# The base image's bundled pip can lag behind security fixes; upgrade it first.
+RUN pip install --no-cache-dir --upgrade pip \
+ && pip install --no-cache-dir -e ".[postgres]"
 COPY --from=web /src/apps/web/dist apps/web/dist
 COPY --from=analyzer /out/kyberlift-go-analyzer /usr/local/bin/kyberlift-go-analyzer
 

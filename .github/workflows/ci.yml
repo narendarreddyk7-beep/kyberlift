@@ -20,14 +20,15 @@ jobs:
     env:
       KYBERLIFT_TEST_POSTGRES_URL: postgresql+psycopg://postgres:ci-only-not-secret@127.0.0.1:5432/kyberlift_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
-      - uses: actions/setup-python@v5
+          cache: false # the analyzer has no dependencies, so there is no go.sum to key a cache on
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
       - run: make setup
@@ -44,7 +45,7 @@ jobs:
   container:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: docker compose build
       - name: refuses to start without an admin
         run: |

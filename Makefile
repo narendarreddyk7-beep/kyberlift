@@ -6,6 +6,7 @@ help: ## list every target
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
+	$(PY)/python -m pip install -q --upgrade pip
 	$(PY)/pip install -q -e ".[dev]"
 
 versions: ## print tool versions
