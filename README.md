@@ -9,6 +9,7 @@
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
 <img src="https://img.shields.io/badge/detection-97%25%20precision%20%C2%B7%2080%25%20recall-6FE3C4?style=flat-square" alt="detection: 97% precision, 80% recall">
 <img src="https://img.shields.io/badge/pull%20requests-never%20merged%20for%20you-6C8CE8?style=flat-square" alt="pull requests are never merged for you">
+<img src="https://img.shields.io/badge/licence-MIT-8FA3C4?style=flat-square" alt="MIT licence">
 
 </div>
 
@@ -287,7 +288,12 @@ when it is safe, how to test it, and how to undo it.
 
 ---
 
+## Licence
+
+[MIT](LICENSE). Use it, change it, ship it — just keep the copyright notice.
+
 <div align="center">
+<br>
 <sub>Kyberlift is pre-release software. It is not certified, validated or independently audited,<br>
 and is meant as an aid to human review rather than a replacement for it.</sub>
 </div>
