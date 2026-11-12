@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="Two timelines. Traffic encrypted today with a classical key exchange is recorded, and becomes readable once a quantum computer arrives. The same traffic encrypted with a hybrid key exchange stays unreadable.">
+  
+
+  <rect width="1280" height="420" rx="18" fill="#0E1726"/>
+
+  <!-- shared timeline: the same three events happen to both lanes -->
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="15" fill="#8FA3C4" text-anchor="middle">
+    <text x="330" y="70">Encrypted today</text>
+    <text x="560" y="70">Traffic recorded and stored</text>
+    <text x="755" y="70" font-style="italic" fill="#6B7D9C">years pass</text>
+    <text x="950" y="70">A quantum computer arrives</text>
+  </g>
+  <g stroke="#28385A" stroke-width="1" stroke-dasharray="3 6">
+    <line x1="330" y1="88" x2="330" y2="344"/>
+    <line x1="560" y1="88" x2="560" y2="344"/>
+    <line x1="950" y1="88" x2="950" y2="344"/>
+  </g>
+
+  <!-- lane A: classical only -->
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" text-anchor="end">
+    <text x="262" y="186" font-size="18" font-weight="600" fill="#E6ECF8">Classical key exchange</text>
+    <text x="262" y="208" font-size="13" fill="#7F91B0">RSA, ECDH, X25519 on their own</text>
+  </g>
+  <line x1="292" y1="190" x2="1016" y2="190" stroke="#F2A65A" stroke-width="3" stroke-linecap="round" opacity="0.85"/>
+  <g fill="#0E1726" stroke="#F2A65A" stroke-width="3">
+    <circle cx="330" cy="190" r="7"/><circle cx="560" cy="190" r="7"/><circle cx="950" cy="190" r="7"/>
+  </g>
+  <rect x="1040" y="158" width="200" height="64" rx="10" fill="#2A1B12" stroke="#F2A65A" stroke-width="1.5"/>
+  <g transform="translate(1062,180)" stroke="#F2A65A" stroke-width="2" fill="none" stroke-linecap="round">
+    <rect x="0" y="7" width="15" height="11" rx="2.5" fill="#F2A65A" stroke="none"/>
+    <path d="M11 7 V4.5 a4 4 0 0 1 8 0 V6"/>
+  </g>
+  <text x="1092" y="186" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#F2A65A">Readable</text>
+  <text x="1062" y="208" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#B98A5E">the stored copy opens</text>
+
+  <!-- lane B: hybrid, what Kyberlift adds -->
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" text-anchor="end">
+    <text x="262" y="296" font-size="18" font-weight="600" fill="#E6ECF8">Hybrid key exchange</text>
+    <text x="262" y="318" font-size="13" fill="#7F91B0">X25519 <tspan fill="#6FE3C4">+ ML-KEM-768</tspan></text>
+  </g>
+  <line x1="292" y1="300" x2="1016" y2="300" stroke="#6FE3C4" stroke-width="3" stroke-linecap="round" opacity="0.85"/>
+  <g fill="#0E1726" stroke="#6FE3C4" stroke-width="3">
+    <circle cx="330" cy="300" r="7"/><circle cx="560" cy="300" r="7"/><circle cx="950" cy="300" r="7"/>
+  </g>
+  <rect x="1040" y="268" width="200" height="64" rx="10" fill="#102A24" stroke="#6FE3C4" stroke-width="1.5"/>
+  <g transform="translate(1062,290)" stroke="#6FE3C4" stroke-width="2" fill="none" stroke-linecap="round">
+    <rect x="0" y="7" width="15" height="11" rx="2.5" fill="#6FE3C4" stroke="none"/>
+    <path d="M3.5 7 V4.5 a4 4 0 0 1 8 0 V7"/>
+  </g>
+  <text x="1092" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#6FE3C4">Still unreadable</text>
+  <text x="1062" y="318" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5FAE99">what Kyberlift adds</text>
+
+  <line x1="48" y1="362" x2="1232" y2="362" stroke="#22304C" stroke-width="1"/>
+  <text x="48" y="392" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="14.5" fill="#8FA3C4">Nothing has to be broken today. A recording kept long enough is decrypted later — unless the key exchange was already hybrid.</text>
+</svg>

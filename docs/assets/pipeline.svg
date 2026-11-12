@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 310" width="1280" height="310" role="img" aria-label="Five stages: scan, plan, patch, verify, pull request. A person approves before a patch is written and again before a pull request is opened.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4A5E86"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="310" rx="18" fill="#0E1726"/>
+
+  <!-- stage 1: scan -->
+  <rect x="45" y="96" width="190" height="130" rx="12" fill="#15213A" stroke="#2A3A5C"/>
+  <rect x="45" y="96" width="4" height="130" rx="2" fill="#6C8CE8"/>
+  <text x="67" y="124" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" fill="#5C7098">01</text>
+  <text x="67" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#E6ECF8" dx="26">Scan</text>
+  <text x="67" y="152" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">What cryptography you use,</text>
+  <text x="67" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">where, and how risky it is.</text>
+  <text x="67" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11" fill="#6C8CE8">findings · CBOM · graph</text>
+
+  <!-- stage 2: plan -->
+  <rect x="275" y="96" width="190" height="130" rx="12" fill="#15213A" stroke="#2A3A5C"/>
+  <rect x="275" y="96" width="4" height="130" rx="2" fill="#6C8CE8"/>
+  <text x="297" y="124" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" fill="#5C7098">02</text>
+  <text x="297" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#E6ECF8" dx="26">Plan</text>
+  <text x="297" y="152" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">Which findings have a known</text>
+  <text x="297" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">safe fix, and what changes.</text>
+  <text x="297" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11" fill="#6C8CE8">a plan id to approve</text>
+
+  <!-- stage 3: patch -->
+  <rect x="545" y="96" width="190" height="130" rx="12" fill="#15213A" stroke="#2A3A5C"/>
+  <rect x="545" y="96" width="4" height="130" rx="2" fill="#6FE3C4"/>
+  <text x="567" y="124" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" fill="#5C7098">03</text>
+  <text x="567" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#E6ECF8" dx="26">Patch</text>
+  <text x="567" y="152" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">A diff, an undo diff, and</text>
+  <text x="567" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">freshly written tests.</text>
+  <text x="567" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11" fill="#6FE3C4">nine checks must pass</text>
+
+  <!-- stage 4: verify -->
+  <rect x="775" y="96" width="190" height="130" rx="12" fill="#15213A" stroke="#2A3A5C"/>
+  <rect x="775" y="96" width="4" height="130" rx="2" fill="#6FE3C4"/>
+  <text x="797" y="124" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" fill="#5C7098">04</text>
+  <text x="797" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#E6ECF8" dx="26">Verify</text>
+  <text x="797" y="152" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">Builds and tests the code</text>
+  <text x="797" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">before and after the change.</text>
+  <text x="797" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11" fill="#6FE3C4">an evidence report</text>
+
+  <!-- stage 5: pull request -->
+  <rect x="1045" y="96" width="190" height="130" rx="12" fill="#15213A" stroke="#2A3A5C"/>
+  <rect x="1045" y="96" width="4" height="130" rx="2" fill="#F2A65A"/>
+  <text x="1067" y="124" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" fill="#5C7098">05</text>
+  <text x="1067" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#E6ECF8" dx="26">Pull request</text>
+  <text x="1067" y="152" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">One new branch, one commit,</text>
+  <text x="1067" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#8FA3C4">opened for review on GitHub.</text>
+  <text x="1067" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11" fill="#F2A65A">never merged</text>
+
+  <!-- flow -->
+  <g stroke="#4A5E86" stroke-width="2" marker-end="url(#a)">
+    <line x1="243" y1="161" x2="267" y2="161"/>
+    <line x1="473" y1="161" x2="537" y2="161"/>
+    <line x1="743" y1="161" x2="767" y2="161"/>
+    <line x1="973" y1="161" x2="1037" y2="161"/>
+  </g>
+
+  <!-- the two points where a person has to say yes -->
+  <g>
+    <line x1="505" y1="72" x2="505" y2="152" stroke="#6FE3C4" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <rect x="446" y="42" width="118" height="30" rx="15" fill="#102A24" stroke="#6FE3C4" stroke-width="1.5"/>
+    <path d="M459 57 l4 4 l7.5 -8.5" fill="none" stroke="#6FE3C4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="478" y="62" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#6FE3C4">you approve</text>
+  </g>
+  <g>
+    <line x1="1005" y1="72" x2="1005" y2="152" stroke="#6FE3C4" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <rect x="946" y="42" width="118" height="30" rx="15" fill="#102A24" stroke="#6FE3C4" stroke-width="1.5"/>
+    <path d="M959 57 l4 4 l7.5 -8.5" fill="none" stroke="#6FE3C4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="978" y="62" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#6FE3C4">you approve</text>
+  </g>
+
+  <!-- what the left edge of each stage means -->
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#7F91B0">
+    <rect x="45" y="262" width="3" height="14" rx="1.5" fill="#6C8CE8"/>
+    <text x="58" y="274">reads only</text>
+    <rect x="160" y="262" width="3" height="14" rx="1.5" fill="#6FE3C4"/>
+    <text x="173" y="274">works in a private copy, your files are untouched</text>
+    <rect x="490" y="262" width="3" height="14" rx="1.5" fill="#F2A65A"/>
+    <text x="503" y="274">leaves your machine, only after you approve</text>
+  </g>
+</svg>
