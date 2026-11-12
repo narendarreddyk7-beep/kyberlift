@@ -47,8 +47,10 @@ verify-demo: ## scan, plan, patch and verify a scratch copy of the classical TLS
 migrate: ## apply database migrations (KYBERLIFT_DATABASE_URL, default ./kyberlift.db)
 	$(PY)/kyberlift db upgrade
 
-api: migrate ## run the API on 127.0.0.1:8000 with examples/go as the approved workspace
-	KYBERLIFT_WORKSPACES="$(CURDIR)/examples/go" $(PY)/kyberlift serve
+KYBERLIFT_WORKSPACES ?= $(CURDIR)/examples/go
+
+api: migrate ## run the API on 127.0.0.1:8000 (approved workspace: KYBERLIFT_WORKSPACES, default examples/go)
+	KYBERLIFT_WORKSPACES="$(KYBERLIFT_WORKSPACES)" $(PY)/kyberlift serve
 
 web: ## install and build the dashboard; `make api` then serves it at http://127.0.0.1:8000
 	cd apps/web && npm ci --silent && npm run build

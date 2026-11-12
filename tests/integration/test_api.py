@@ -46,7 +46,7 @@ def test_migrations_create_exactly_the_model_schema(tmp_path):
     engine = create_engine(url)
     assert set(inspect(engine).get_table_names()) - {"alembic_version"} == {
         "repositories", "scan_runs", "crypto_findings", "migration_plans", "patch_runs", "verification_runs",
-        "evidence_artifacts", "audit_events",
+        "evidence_artifacts", "audit_events", "pull_requests",
     }  # fmt: skip
     with engine.connect() as conn:
         assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []

@@ -1,6 +1,88 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, download } from "../api";
-import { Button, Code, Empty, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
+import { api, ApiError, download } from "../api";
+import type { PullRequest, Verification } from "../types";
+import { Button, Code, Confirm, Empty, ErrorNote, Load, Page, Panel, Tag, Td, Th, useApi, when } from "../ui";
+
+/** Opening a pull request is the only step that writes anywhere outside Kyberlift, so it asks first. */
+export function PullRequestPanel({ v, onOpened }: { v: Verification; onOpened: (pr: PullRequest) => void }) {
+  const status = useApi(api.githubStatus);
+  const [repos, setRepos] = useState<string[]>();
+  const [repo, setRepo] = useState("");
+  const [draft, setDraft] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError>();
+  const pr = v.pull_request;
+
+  async function loadRepos() {
+    setError(undefined);
+    try {
+      const list = await api.githubRepositories();
+      setRepos(list);
+      setRepo(list[0] ?? "");
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }
+  async function open() {
+    setAsking(false);
+    setBusy(true);
+    setError(undefined);
+    try {
+      onOpened(await api.openPullRequest(v.migration_id, v.id, repo, draft));
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (pr) {
+    return (
+      <Panel title="Pull request" aside={<Tag value={pr.state === "OPEN" ? "PREPARED" : pr.state === "MERGED" ? "PASSED" : pr.state === "APPROVED" ? "VERIFIED" : "BLOCKED"} />}>
+        <p className="text-sm"><a href={pr.url} rel="noreferrer" target="_blank">{pr.github_repository} #{pr.number}</a> on branch <Code>{pr.branch}</Code>, into <Code>{pr.base_branch}</Code>.</p>
+        <p className="mt-2 text-sm text-muted">State on GitHub: {pr.state.toLowerCase()}. Kyberlift records reviews and merges reported by GitHub; it never merges itself.</p>
+      </Panel>
+    );
+  }
+  if (v.status !== "PASSED") {
+    return <Panel title="Pull request"><p className="text-sm text-muted">Only a passed verification can become a pull request.</p></Panel>;
+  }
+  return (
+    <Panel title="Pull request">
+      {asking && (
+        <Confirm title={`Open a pull request on ${repo}?`} action="Open pull request" onCancel={() => setAsking(false)} onConfirm={open}
+          body={<>
+            <p>Kyberlift will create a new branch with one commit containing the verified change and its tests, then open a pull request against the default branch.</p>
+            <p className="mt-2">It refuses if the code on GitHub differs from what was verified. Nothing is merged and no existing branch is changed.</p>
+          </>} />
+      )}
+      {error && <ErrorNote error={error} />}
+      <Load state={status}>
+        {(s) => !s.configured ? (
+          <p className="text-sm text-muted">
+            GitHub is not connected. Create a GitHub App, then start the API with <Code>KYBERLIFT_GITHUB_APP_ID</Code> and{" "}
+            <Code>KYBERLIFT_GITHUB_PRIVATE_KEY_FILE</Code>. The steps are in <Code>docs/security/github-app.md</Code>.
+          </p>
+        ) : repos === undefined ? (
+          <Button kind="quiet" onClick={loadRepos}>Choose a GitHub repository</Button>
+        ) : repos.length === 0 ? (
+          <p className="text-sm text-muted">The GitHub App has not been granted any repository. Add one in the app's installation settings on GitHub.</p>
+        ) : (
+          <div className="flex flex-wrap items-end gap-4">
+            <label className="text-sm"><span className="mb-1 block text-muted">Repository</span>
+              <select value={repo} onChange={(e) => setRepo(e.target.value)} className="rounded-sm border border-line bg-ink px-2 py-1.5">
+                {repos.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select></label>
+            <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} /> Open as draft</label>
+            <Button onClick={() => setAsking(true)} disabled={busy || !repo}>{busy ? "Opening…" : "Open pull request"}</Button>
+          </div>
+        )}
+      </Load>
+    </Panel>
+  );
+}
 
 export function VerificationsPage() {
   const state = useApi(api.verifications);
@@ -42,6 +124,7 @@ export function VerificationPage() {
         return (
           <Page title="Verification result" lead={d.summary} actions={<Tag value={v.status} />}>
             <p className="mb-5 text-sm"><Link to={`/migrations/${v.migration_id}`}>Back to the migration and its diff</Link></p>
+            <PullRequestPanel v={v} onOpened={() => state.reload()} />
             {failed.length > 0 && (
               <Panel title="Failed checks">
                 {failed.map((s) => (

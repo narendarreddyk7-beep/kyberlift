@@ -66,6 +66,10 @@ export const api = {
   verification: (id: string) => request<T.Verification>(`/verifications/${id}`),
   evidence: (id: string) => request<{ name: string; content: string; sha256: string }>(`/evidence/${id}`),
   settings: () => request<T.Settings>("/settings"),
+  githubStatus: () => request<T.GitHubStatus>("/github/status"),
+  githubRepositories: () => request<string[]>("/github/repositories"),
+  openPullRequest: (migrationId: string, verificationId: string, repository: string, draft: boolean) =>
+    post<T.PullRequest>(`/migrations/${migrationId}/pull-request`, { verification_id: verificationId, github_repository: repository, approve: true, draft }),
   scanResult: (scanId: string) => request<unknown>(`/scans/${scanId}/result`),
   cbom: (scanId: string) => request<unknown>(`/scans/${scanId}/cbom`),
   report: (scanId: string, ctx: Record<string, string | undefined>) => request<unknown>(`/scans/${scanId}/report${qs(ctx)}`),

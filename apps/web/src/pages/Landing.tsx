@@ -19,6 +19,7 @@ const STEPS = [
   ["Plan", "Recipes are offered only when every documented precondition holds."],
   ["Preview the diff", "The change is made on a private copy. Your repository is not touched."],
   ["Verify", "Build, vet and handshake tests run on the patched copy and produce an evidence report."],
+  ["Open a pull request", "With your GitHub App, a verified change becomes a branch and a pull request for review."],
 ];
 
 const CAPS = [
@@ -86,8 +87,8 @@ export default function LandingPage() {
           ))}
         </ol>
         <p className="mt-4 max-w-[72ch] text-sm text-muted">
-          Opening a pull request is the last step and is not built yet. Kyberlift never merges a change and never
-          modifies a repository on its own.
+          Kyberlift never merges a change, never pushes to an existing branch and never modifies your local
+          repository. Merging is always a person's decision on GitHub.
         </p>
       </section>
 
@@ -117,7 +118,7 @@ export default function LandingPage() {
         <p className="mt-2 text-sm text-muted">
           Run <Code>make api</Code> in the project folder, then <Code>npm run dev</Code> in <Code>apps/web</Code>. The
           bundled examples under <Code>examples/go</Code> are already an approved workspace, so you can register
-          <Code>examples/go/classical-tls</Code> and follow the six steps above.
+          <Code>examples/go/classical-tls</Code> and follow the steps above.
         </p>
       </section>
     </div>

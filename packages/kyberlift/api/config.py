@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kyberlift.github_integration.config import GitHubSettings
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -15,6 +17,7 @@ class Settings:
     # When set, every /api request must send "Authorization: Bearer <token>".
     api_token: str | None = None
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
+    github: GitHubSettings = field(default_factory=GitHubSettings)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -26,4 +29,5 @@ class Settings:
             workspaces=roots,
             api_token=os.environ.get("KYBERLIFT_API_TOKEN") or None,
             cors_origins=tuple(o.strip() for o in origins.split(",") if o.strip()) if origins else cls.cors_origins,
+            github=GitHubSettings.from_env(),
         )

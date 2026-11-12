@@ -46,10 +46,15 @@ export interface VerificationDoc {
   artifacts: { name: string; sha256: string }[]; compatibility_limitations: string[]; patch_sha256: string;
   source_tree_sha256: string; recipe_id: string; recipe_version: string; blocked_reason: string | null;
 }
+export interface PullRequest {
+  id: string; github_repository: string; number: number; url: string; branch: string; base_branch: string;
+  head_sha: string; state: string; created_at: string; updated_at: string;
+}
 export interface Verification {
   id: string; migration_id: string; status: string; state: string; executed_at: string; verification: VerificationDoc;
-  evidence: { id: string; kind: string; name: string; sha256: string }[];
+  evidence: { id: string; kind: string; name: string; sha256: string }[]; pull_request: PullRequest | null;
 }
+export interface GitHubStatus { configured: boolean; app_id_set: boolean; private_key_file_set: boolean; webhook_secret_set: boolean }
 export interface Dashboard {
   repositories: number; scans: number; findings_total: number; findings_by_risk: Record<string, number>;
   findings_requiring_review: number; active_migration_plans: number; successful_verifications: number;
@@ -71,7 +76,7 @@ export interface FindingDetail {
 export interface Settings {
   version: string; approved_workspaces: string[]; authentication: string; database: string; verification: string;
   scanner: { languages: string[]; max_file_size_bytes: number; max_files: number; ignored_directories: string[] };
-  github_integration: { configured: boolean; note: string }; ai_assistant: { configured: boolean; note: string };
+  github_integration: { configured: boolean; note: string; webhook_secret_set?: boolean }; ai_assistant: { configured: boolean; note: string };
 }
 export interface MigrationSummary {
   id: string; repository_name: string; recipe_id: string; status: string; state: string; created_at: string;

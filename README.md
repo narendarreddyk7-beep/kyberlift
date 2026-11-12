@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database and a web dashboard work. The
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database, a web dashboard and GitHub pull requests for verified changes work. The
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -210,6 +210,23 @@ verification results (steps, tests, environment, evidence downloads), reports an
 - The settings page is read-only: configuration is changed through environment variables.
   GitHub integration and the AI provider are shown as not available because they are not built.
 
+### GitHub pull requests
+
+A migration whose verification PASSED can be opened as a pull request through a GitHub App you
+create (permissions: Contents and Pull requests read/write, Metadata read). Setup, including how
+to make a test repository, is in `docs/security/github-app.md`.
+
+```bash
+.venv/bin/kyberlift github status
+.venv/bin/kyberlift github pr <repo> --patch-dir <dir> --evidence evidence.json --github-repo owner/name [--approve]
+```
+
+Without `--approve` the command only prints the pull-request description. Kyberlift checks that
+the default branch holds exactly the verified code, creates one new branch and one commit, and
+opens the pull request. It never merges, never reuses an existing branch and never changes
+settings. With a webhook secret configured, `/api/v1/github/webhook` records reviews, merges and
+closures made by people on GitHub.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -220,7 +237,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
-                        migration_planner, patch_engine, verifier, api, cli
+                        migration_planner, patch_engine, verifier, github_integration, api, cli
 apps/web/               React + TypeScript + Vite + Tailwind dashboard
 infrastructure/migrations/  Alembic migrations
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json

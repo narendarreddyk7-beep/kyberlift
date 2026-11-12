@@ -390,6 +390,71 @@ def verify(
     raise typer.Exit(codes.get(v.status, 4))
 
 
+github_app = typer.Typer(help="GitHub App integration (pull requests for verified migrations).", no_args_is_help=True)
+app.add_typer(github_app, name="github")
+
+
+@github_app.command("status")
+def github_status() -> None:
+    """Show which GitHub App settings are present (values are never printed)."""
+    from kyberlift.github_integration import GitHubSettings
+
+    for key, value in GitHubSettings.from_env().status().items():
+        typer.echo(f"{key:22} {value}")
+
+
+@github_app.command("pr")
+def github_pr(
+    path: Annotated[Path, typer.Argument(help="Local repository the patch was made for. Never modified.")],
+    patch_dir: Annotated[Path, typer.Option(help="Directory written by 'kyberlift patch --output-dir'.")],
+    evidence: Annotated[Path, typer.Option(help="Evidence report written by 'kyberlift verify --output'.")],
+    github_repo: Annotated[
+        str, typer.Option(help="Target repository, owner/name. The GitHub App must be installed on it.")
+    ],
+    approve: Annotated[bool, typer.Option("--approve", help="Create the branch and open the pull request.")] = False,
+    draft: Annotated[bool, typer.Option("--draft", help="Open the pull request as a draft.")] = False,
+) -> None:
+    """Open a pull request for a PASSED verification. Without --approve, only shows what would be sent.
+
+    Kyberlift creates one new branch and one commit, then opens the pull request. It never merges,
+    never overwrites a branch and never changes repository settings.
+    """
+    from kyberlift.github_integration import (
+        GitHubClient,
+        GitHubError,
+        GitHubNotConfigured,
+        GitHubSettings,
+        PullRequestRefused,
+        open_pull_request,
+        pr_body,
+        pr_title,
+    )
+    from kyberlift.verifier.engine import Verification, load_patch_dir
+
+    try:
+        patch, _files = load_patch_dir(patch_dir)
+        verification = Verification.model_validate_json(evidence.read_text(encoding="utf-8"))
+    except (VerifyUsageError, OSError, ValidationError) as exc:
+        raise _fail(f"Could not load the patch or evidence: {exc}", EXIT_USAGE) from exc
+    if not approve:
+        typer.echo(f"Title: {pr_title(patch)}\n\n{pr_body(patch, verification)}")
+        raise _fail("Nothing was sent to GitHub. Review the description above, then add --approve.", EXIT_USAGE)
+    try:
+        with GitHubClient(GitHubSettings.from_env()) as gh:
+            result = open_pull_request(gh, patch=patch, verification=verification, local_root=path,
+                                       github_repository=github_repo, approve=True, draft=draft)  # fmt: skip
+    except (PullRequestRefused, GitHubNotConfigured) as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    except GitHubError as exc:
+        raise _fail(str(exc), EXIT_FAILURE) from exc
+    typer.echo(f"Opened pull request #{result.number}: {result.url}")
+    typer.echo(
+        f"Branch {result.branch} (base {result.base_branch} at {result.base_sha[:12]}); "
+        f"files: {', '.join(result.files)}"
+    )
+    typer.echo("Nothing was merged. Review the pull request on GitHub.")
+
+
 db_app = typer.Typer(help="Database maintenance for the API.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
 

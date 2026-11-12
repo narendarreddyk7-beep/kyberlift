@@ -123,3 +123,20 @@ class AuditEvent(Base):
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[str] = mapped_column(String(64))
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class PullRequestRow(Base):
+    __tablename__ = "pull_requests"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    patch_run_id: Mapped[str] = mapped_column(ForeignKey("patch_runs.id", ondelete="CASCADE"), index=True)
+    verification_run_id: Mapped[str] = mapped_column(ForeignKey("verification_runs.id", ondelete="CASCADE"))
+    github_repository: Mapped[str] = mapped_column(String(200))
+    number: Mapped[int] = mapped_column(Integer)
+    url: Mapped[str] = mapped_column(String(500))
+    branch: Mapped[str] = mapped_column(String(255))
+    base_branch: Mapped[str] = mapped_column(String(255))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20))  # OPEN | APPROVED | MERGED | CLOSED
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    __table_args__ = (Index("ix_pull_requests_repo_number", "github_repository", "number", unique=True),)

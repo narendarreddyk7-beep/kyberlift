@@ -207,3 +207,25 @@ so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated whe
 * Checked in a real browser: the full register, scan, preview, approve, verify flow was run in
   headless Chrome against a live API. That run found two bugs the unit tests missed (a dialog
   opened twice, and a global link colour overriding component colours); both are fixed.
+
+## ADR-019 — GitHub App integration (Phase 9)
+Sources: GitHub Docs "Generating a JSON Web Token (JWT) for a GitHub App", "Generating an
+installation access token for a GitHub App", "Validating webhook deliveries" (fetched 2026-11-12).
+* App JWT: RS256, `iat` 60 s in the past for clock drift, `exp` 9 minutes ahead (GitHub's maximum is
+  10), `iss` = client ID or app ID (GitHub now recommends the client ID). PyJWT with `cryptography`.
+* Installation token: `GET /repos/{owner}/{repo}/installation`, then
+  `POST /app/installations/{id}/access_tokens` with `repositories: [name]` and only
+  contents:write, pull_requests:write, metadata:read. Tokens are not assumed to have a fixed
+  length (GitHub began rolling out a longer stateless format in April 2026). Kept in memory only.
+* `X-GitHub-Api-Version: 2022-11-28`, the version shown in GitHub's current examples.
+* Changes are written with the Git Data API (blobs, tree, commit, create ref) rather than the
+  contents API, so all files land in one commit and an existing branch is never updated:
+  creating a ref that exists fails with 422 and Kyberlift stops.
+* Before writing, every changed file on the default branch must hash to the verified original,
+  and the patched content is rebuilt locally from the verified diff and hash-checked, so the pull
+  request contains exactly what was verified.
+* Files are written with mode 100644; Kyberlift only edits Go source and go.mod.
+* Webhooks: HMAC-SHA256 of the raw body compared in constant time; route sits outside the bearer
+  token router. Events update only Kyberlift's own records (APPROVED, MERGED, BLOCKED on close).
+* Tests run against an in-memory GitHub (`tests/fake_github.py`) that validates the JWT and token
+  usage and records every call; a helper asserts no merge, protection or branch endpoint is used.

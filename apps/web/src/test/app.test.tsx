@@ -7,6 +7,8 @@ import App from "../App";
 import { FindingsTable } from "../pages/Findings";
 import { GraphView } from "../pages/Graph";
 import { MigrationView } from "../pages/Migrations";
+import { PullRequestPanel } from "../pages/Verifications";
+import type { Verification } from "../types";
 import { Diff, Tag } from "../ui";
 import { finding, migration, mockApi } from "./fixtures";
 
@@ -169,5 +171,48 @@ describe("navigation", () => {
     mockApi({});
     at("/nope");
     await waitFor(() => expect(screen.getByText("There is nothing at this address.")).toBeInTheDocument());
+  });
+});
+
+describe("pull request panel", () => {
+  const ver = (over: Partial<Verification> = {}): Verification => ({
+    id: "ver-1", migration_id: "mig-1", status: "PASSED", state: "VERIFIED", executed_at: "2026-11-12T00:00:00Z", evidence: [], pull_request: null,
+    verification: {} as Verification["verification"], ...over,
+  });
+
+  it("explains how to connect GitHub when it is not configured", async () => {
+    mockApi({ "/github/status": { configured: false } });
+    render(<MemoryRouter><PullRequestPanel v={ver()} onOpened={vi.fn()} /></MemoryRouter>);
+    expect(await screen.findByText(/GitHub is not connected/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open pull request" })).not.toBeInTheDocument();
+  });
+  it("asks before opening and sends the approval only after confirmation", async () => {
+    const calls = mockApi({
+      "/github/status": { configured: true },
+      "/github/repositories": ["octo/demo"],
+      "/migrations/mig-1/pull-request": { id: "pr-1", github_repository: "octo/demo", number: 3, url: "https://github.com/octo/demo/pull/3", branch: "kyberlift/x", base_branch: "main", head_sha: "a", state: "OPEN", created_at: "", updated_at: "" },
+    });
+    const onOpened = vi.fn();
+    render(<MemoryRouter><PullRequestPanel v={ver()} onOpened={onOpened} /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: "Choose a GitHub repository" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Open pull request" }));
+    expect(screen.getByText(/Nothing is merged/)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.includes("pull-request"))).toBe(false);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Open pull request" }));
+    await waitFor(() => expect(onOpened).toHaveBeenCalled());
+    const sent = calls.find((c) => c.url.includes("pull-request"))!;
+    expect(JSON.parse(String(sent.init?.body))).toEqual({ verification_id: "ver-1", github_repository: "octo/demo", approve: true, draft: false });
+  });
+  it("offers nothing for a verification that did not pass", () => {
+    mockApi({ "/github/status": { configured: true } });
+    render(<MemoryRouter><PullRequestPanel v={ver({ status: "FAILED" })} onOpened={vi.fn()} /></MemoryRouter>);
+    expect(screen.getByText("Only a passed verification can become a pull request.")).toBeInTheDocument();
+  });
+  it("links to an existing pull request instead of offering another", () => {
+    mockApi({ "/github/status": { configured: true } });
+    const pr = { id: "p", github_repository: "octo/demo", number: 7, url: "https://github.com/octo/demo/pull/7", branch: "kyberlift/x", base_branch: "main", head_sha: "a", state: "MERGED", created_at: "", updated_at: "" };
+    render(<MemoryRouter><PullRequestPanel v={ver({ pull_request: pr })} onOpened={vi.fn()} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "octo/demo #7" })).toHaveAttribute("href", pr.url);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

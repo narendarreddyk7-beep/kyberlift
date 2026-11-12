@@ -24,13 +24,21 @@ from kyberlift.api.models import (
     EvidenceArtifact,
     MigrationPlanRow,
     PatchRun,
+    PullRequestRow,
     Repository,
     ScanRun,
     VerificationRun,
 )
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
 from kyberlift.crypto_graph import build_graph
-from kyberlift.migration_planner import build_plan
+from kyberlift.github_integration import (
+    GitHubClient,
+    GitHubError,
+    GitHubNotConfigured,
+    PullRequestRefused,
+    open_pull_request,
+)
+from kyberlift.migration_planner import InvalidTransition, build_plan, transition
 from kyberlift.patch_engine import (
     PatchError,
     PatchNotApproved,
@@ -39,12 +47,14 @@ from kyberlift.patch_engine import (
     generate_patch,
     write_artifacts,
 )
+from kyberlift.patch_engine.engine import Patch
 from kyberlift.patch_engine.workspace import sha256_bytes
 from kyberlift.recipe_engine import load_recipes
 from kyberlift.risk_engine import DataSensitivity, Exposure, RiskContext, assess, build_report, render_markdown
 from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
-from kyberlift.schema import RiskLevel, ScanResult
+from kyberlift.schema import MigrationStatus, RiskLevel, ScanResult
 from kyberlift.verifier import verify_patch
+from kyberlift.verifier.engine import Verification
 
 _STRICT = ConfigDict(extra="forbid")
 
@@ -87,6 +97,22 @@ class PreviewIn(BaseModel):
     finding_ids: list[str] | None = Field(default=None, max_length=500)
 
 
+class PullRequestIn(BaseModel):
+    model_config = _STRICT
+    verification_id: str
+    github_repository: str = Field(min_length=3, max_length=200, pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+    approve: bool = Field(
+        description="Must be true. Sending it is the approval to create a branch and open a pull request."
+    )
+    draft: bool = False
+
+
+def pr_out(p: Any) -> dict[str, Any]:
+    return {"id": p.id, "github_repository": p.github_repository, "number": p.number, "url": p.url, "branch": p.branch,
+            "base_branch": p.base_branch, "head_sha": p.head_sha, "state": p.state, "created_at": p.created_at,
+            "updated_at": p.updated_at}  # fmt: skip
+
+
 class VerifyIn(BaseModel):
     model_config = _STRICT
     approve_plan_id: str = Field(description="Id of the plan shown by the preview. Sending it is the approval.")
@@ -114,6 +140,7 @@ class VerificationOut(BaseModel):
     executed_at: datetime
     verification: dict[str, Any]
     evidence: list[dict[str, str]]
+    pull_request: dict[str, Any] | None = None
 
 
 def resolve_workspace_path(raw: str, settings: Settings) -> Path:
@@ -140,7 +167,12 @@ def resolve_workspace_path(raw: str, settings: Settings) -> Path:
     return real
 
 
-def build_router(settings: Settings, session: Callable[[], Iterator[Session]], actor: Callable[..., str]) -> APIRouter:
+def build_router(
+    settings: Settings,
+    session: Callable[[], Iterator[Session]],
+    actor: Callable[..., str],
+    github_transport: Any = None,
+) -> APIRouter:
     router = APIRouter(dependencies=[Depends(actor)])
     Db = Annotated[Session, Depends(session)]
     Who = Annotated[str, Depends(actor)]
@@ -355,9 +387,11 @@ def build_router(settings: Settings, session: Callable[[], Iterator[Session]], a
         ev = db.scalars(
             select(EvidenceArtifact).where(EvidenceArtifact.verification_run_id == v.id).order_by(EvidenceArtifact.name)
         ).all()
+        pr = db.scalar(select(PullRequestRow).where(PullRequestRow.verification_run_id == v.id))
         return VerificationOut(id=v.id, migration_id=v.patch_run_id, status=v.status, state=v.state,
                                executed_at=v.executed_at, verification=v.data,
-                               evidence=[{"id": e.id, "kind": e.kind, "name": e.name, "sha256": e.sha256} for e in ev])  # fmt: skip
+                               evidence=[{"id": e.id, "kind": e.kind, "name": e.name, "sha256": e.sha256} for e in ev],
+                               pull_request=pr_out(pr) if pr else None)  # fmt: skip
 
     @router.get("/verifications/{verification_id}", tags=["migrations"])
     def get_verification(verification_id: str, db: Db) -> VerificationOut:
@@ -542,9 +576,78 @@ def build_router(settings: Settings, session: Callable[[], Iterator[Session]], a
             "scanner": {"languages": ["go"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
                         "ignored_directories": ["vendor", "node_modules", "testdata", "third_party", ".*", "_*"]},
             "verification": "Kyberlift's own fixtures only (no sandbox for other code yet)",
-            "github_integration": {"configured": False, "note": "Not implemented yet (Phase 9)."},
+            "github_integration": {**settings.github.status(), "note": "Pull requests can be opened for PASSED verifications."
+                                   if settings.github.app_configured else "Set KYBERLIFT_GITHUB_APP_ID and KYBERLIFT_GITHUB_PRIVATE_KEY_FILE, then restart the API."},
             "ai_assistant": {"configured": False, "note": "Not implemented yet (Phase 10). Nothing is sent to any AI service."},
         }  # fmt: skip
+
+    # ---- GitHub -----------------------------------------------------------
+
+    def github() -> GitHubClient:
+        if not settings.github.app_configured:
+            raise ApiError(503, "github_not_configured", "GitHub App is not configured on the server.")
+        return GitHubClient(settings.github, transport=github_transport)
+
+    @router.get("/github/status", tags=["github"])
+    def github_status() -> dict[str, Any]:
+        return settings.github.status()
+
+    @router.get("/github/repositories", tags=["github"])
+    def github_repositories() -> list[str]:
+        """Repositories the GitHub App was explicitly granted. Only these can receive pull requests."""
+        try:
+            with github() as gh:
+                return gh.accessible_repositories()
+        except GitHubNotConfigured as exc:
+            raise ApiError(503, "github_not_configured", str(exc)) from exc
+        except GitHubError as exc:
+            raise ApiError(502, "github_error", str(exc)) from exc
+
+    @router.post("/migrations/{migration_id}/pull-request", status_code=201, tags=["github"])
+    def create_pull_request(migration_id: str, body: PullRequestIn, db: Db, who: Who) -> dict[str, Any]:
+        """Open a pull request for a PASSED verification. Never merges; never overwrites a branch."""
+        run = get_or_404(db, PatchRun, migration_id, "Migration")
+        v = get_or_404(db, VerificationRun, body.verification_id, "Verification")
+        if v.patch_run_id != run.id:
+            raise ApiError(422, "wrong_verification", "This verification belongs to a different migration.")
+        if not body.approve:
+            raise ApiError(422, "approval_required", "Set approve to true to open a pull request.")
+        existing = db.scalar(select(PullRequestRow).where(PullRequestRow.patch_run_id == run.id))
+        if existing is not None:
+            raise ApiError(409, "pull_request_exists", f"A pull request already exists: {existing.url}")
+        try:
+            transition(MigrationStatus(run.state), MigrationStatus.PULL_REQUEST_OPENED)
+        except InvalidTransition as exc:
+            raise ApiError(
+                409, "not_verified", f"Only a verified migration can become a pull request ({run.state})."
+            ) from exc
+        repo = get_or_404(db, Repository, run.repository_id, "Repository")
+        try:
+            with github() as gh:
+                result = open_pull_request(
+                    gh, patch=Patch.model_validate(run.data), verification=Verification.model_validate(v.data),
+                    local_root=repo_path(repo), github_repository=body.github_repository, approve=body.approve,
+                    draft=body.draft,
+                )  # fmt: skip
+        except PullRequestRefused as exc:
+            audit(db, who, "pull_request.refused", "migration", run.id, reason=str(exc))
+            db.commit()
+            raise ApiError(409, "pull_request_refused", str(exc)) from exc
+        except GitHubNotConfigured as exc:
+            raise ApiError(503, "github_not_configured", str(exc)) from exc
+        except GitHubError as exc:
+            audit(db, who, "pull_request.github_error", "migration", run.id, status=exc.status)
+            db.commit()
+            raise ApiError(502, "github_error", str(exc)) from exc
+        row = PullRequestRow(patch_run_id=run.id, verification_run_id=v.id, github_repository=result.github_repository,
+                             number=result.number, url=result.url, branch=result.branch, base_branch=result.base_branch,
+                             head_sha=result.head_sha, state="OPEN")  # fmt: skip
+        db.add(row)
+        run.state = MigrationStatus.PULL_REQUEST_OPENED.value
+        db.flush()
+        audit(db, who, "pull_request.opened", "pull_request", row.id, url=result.url, approved_by=who, draft=body.draft)
+        db.commit()
+        return pr_out(row)
 
     @router.get("/recipes", tags=["migrations"])
     def list_recipes() -> list[dict[str, Any]]:

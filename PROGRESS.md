@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 8 complete. Next: Phase 9 (GitHub integration) needs the owner's GitHub App; Phase 10 (AI explanations) can proceed without credentials.
+Phase 9 implemented and tested against a fake GitHub; live test BLOCKED on the owner's GitHub App. Next: Phase 10 (AI explanations).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -29,18 +29,22 @@ Phase 8 complete. Next: Phase 9 (GitHub integration) needs the owner's GitHub Ap
 - Phase 8: web dashboard (10 pages, typed API client, light and dark themes, responsive),
   read endpoints for it (dashboard, findings, finding detail with code excerpt, report, graph,
   plan, lists, settings), API serves the built UI; `make web`, `make web-test`, `make web-dev`.
+- Phase 9: GitHub App auth (JWT, scoped installation tokens), pull-request creation for PASSED
+  verifications (hash-checked against the default branch, new branch only, never merges),
+  PR description, signature-checked webhooks, pull_requests table (migration 0002),
+  `kyberlift github status|pr`, dashboard panel with confirmation, setup guide.
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–7 pass (68, 97, 124, 147, 172, 180 and 191 tests; verifier PASSED on Go 1.27.3); the owner's Go is 1.27.3.
+  Phases 1–8 pass (68, 97, 124, 147, 172, 180, 191 and 194 tests, 17 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 9–12 (, verifier, API + DB,
+Phases 10–12 (, verifier, API + DB,
 dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
 
 ## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- Web: `tsc` clean, 17 Vitest tests pass, production build succeeds; full flow exercised in
+- Web: `tsc` clean, 21 Vitest tests pass, production build succeeds; full flow exercised in
   headless Chrome against a live API with no console errors.
-- `pytest`: 193 passed, 1 skipped after Phase 8 (190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 212 passed, 1 skipped after Phase 9 (193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -56,6 +60,8 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
   designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
 - API: tested with SQLite only. PostgreSQL through docker compose is configured but not run
   (no Docker daemon in the build environment). No API container image yet.
+- GitHub: never run against real GitHub. All tests use the in-memory fake; real behaviour
+  (permissions, rate limits, new token format) is unconfirmed until the owner's live test.
 - Dashboard: no per-finding selection in the planner (a recipe is previewed for all its ready
   findings); long operations show a busy label, not progress; not tested in Safari or Firefox.
 - API: single shared token, no users or roles; scans and verification block the request.
@@ -75,11 +81,10 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-018).
+See docs/architecture-decisions.md (ADR-001 … ADR-019).
 
 ## Next steps
-1. Phase 9 (GitHub App): BLOCKED on the owner. Needs a GitHub App (app id, private key, webhook
-   secret) installed on a dedicated test repository. The safe local parts can be built first:
-   JWT/installation-token client, webhook signature check, PR body generation, with tests.
+1. Owner: create the GitHub App and test repository (docs/security/github-app.md), then run the
+   live pull-request test. Report the result so it can be recorded here.
 2. Phase 10: provider-neutral AI interface with a no-AI default, prompt-injection handling.
 3. Phase 11: accounts/roles, 30-example benchmark, security review. Phase 12: docs, containers.

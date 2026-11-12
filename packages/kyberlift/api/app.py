@@ -37,7 +37,7 @@ def _error(status: int, code: str, message: str, details: object = None) -> JSON
     return JSONResponse(body, status_code=status)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, github_transport: object | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.sessions = sessions
+    app.state.github_transport = github_transport  # tests inject a fake GitHub here
     app.add_middleware(
         CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Content-Type"],
@@ -114,7 +115,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     from kyberlift.api.routes import build_router
 
-    app.include_router(build_router(settings, session, actor), prefix="/api/v1")
+    app.include_router(build_router(settings, session, actor, github_transport), prefix="/api/v1")
+
+    from kyberlift.api.github_webhook import build_webhook_router
+
+    # Outside the bearer-token router: GitHub cannot send our token; the HMAC signature is the authentication.
+    app.include_router(build_webhook_router(settings, sessions), prefix="/api/v1")
 
     # Serve the built dashboard (apps/web/dist) when it exists, so one process is enough locally.
     dist = web_dist()
