@@ -7,7 +7,7 @@ repositories it scans. This guide covers three setups, from simplest to most exp
 | Setup | Who uses it | Authentication | Tested |
 |---|---|---|---|
 | A. Laptop | one person | none (local single-user mode, loopback only) | yes, on Linux and macOS |
-| B. Docker Compose | one person or a small team on one machine | accounts | partly: see "What was tested" |
+| B. Docker Compose | one person or a small team on one machine | accounts | yes, on macOS (Apple silicon, Colima) |
 | C. Shared server | a team over the network | accounts, behind an HTTPS reverse proxy | design only |
 
 Kyberlift does not need, and should not be given, credentials for your source hosting other than
@@ -152,7 +152,10 @@ code. Protect backups like the source itself.
   verification; the probe caught this before release.
 - Real image: built by the project owner on macOS (Apple silicon, Colima, Docker 29.9.3, classic
   builder) in 83 s; admin created with `docker compose run`, container reported healthy, health
-  endpoint answered with accounts authentication.
+  endpoint answered with accounts authentication. Inside that container, through the API:
+  sign-in, registering `/workspaces/classical-tls`, a scan (2 findings), a migration preview and
+  a verification that PASSED, so the Go toolchain and the executable in-memory folders work
+  under the hardened Compose settings.
 - The CI workflow builds the real image, checks it refuses to start without an admin, waits for
   the healthcheck, and runs a scan, preview and verification through the API. It has not been
   run yet: it runs when the repository is pushed to GitHub.

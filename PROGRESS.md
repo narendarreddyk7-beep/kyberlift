@@ -57,7 +57,8 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
 - Confirmed by the project owner on macOS (Apple silicon, Colima): Phase 12 lint and tests
   (264 Python, 29 web), `make demo` PASSED on Go 1.27.3, and the first real `docker compose build`
-  (83 s); the container started healthy with accounts authentication.
+  (83 s); the container started healthy with accounts authentication, and a scan, preview and
+  verification (PASSED) ran inside it through the API.
 - Confirmed by the project owner on macOS: Phase 11 accounts flow (CLI accounts, admin
   registration through the API, viewer sees only the granted repository, controls hidden).
 
@@ -90,8 +91,8 @@ method calls; other languages. Open security items: docs/security/security-revie
 - All fixtures except `invalid-source` build with `go build ./...`.
 
 ## Known bugs / limitations
-- Container: built and started on the owner's Mac; verification inside the real container not
-  yet confirmed. The GitHub Actions workflow has not run yet.
+- Container: confirmed on macOS arm64 only; not yet built for x86-64 (CI will) or run behind a
+  reverse proxy. The GitHub Actions workflow has not run yet.
 - Fixture snippets include the `// want:` label comments (cosmetic).
 - Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
@@ -128,6 +129,6 @@ See docs/architecture-decisions.md (ADR-001 … ADR-022).
 ## Next steps
 1. Owner (optional): live GitHub pull-request test (docs/security/github-app.md); live AI test
    with a local model (docs/security/ai-assistant.md).
-2. Owner: `docker compose build` and the container steps in docs/deployment.md on a machine with
-   Docker, or push to GitHub so CI builds and tests the image.
+2. Owner (optional): push to a GitHub repository you own so CI runs, including the x86-64
+   container build.
 3. Then the post-MVP work listed under Remaining, starting with the verification sandbox.

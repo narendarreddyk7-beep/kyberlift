@@ -32,4 +32,5 @@ Not certified, validated or independently audited. See `PROGRESS.md` for what wa
   libraries and `crypto/dsa` are not detected (`docs/benchmark.md`).
 - Verification runs only on bundled examples until a sandbox exists.
 - Scans and verification run inside the HTTP request; no job queue.
-- Not yet run: a real `docker build`, a live GitHub App, a live AI model, the CI workflow.
+- Not yet run: a live GitHub App, a live AI model, the CI workflow (the container was built and
+  verified on macOS arm64 only).
