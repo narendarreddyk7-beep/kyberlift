@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 6 complete. Next: Phase 7 (FastAPI backend and database).
+Phase 7 complete. Next: Phase 8 (web dashboard).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -23,16 +23,19 @@ Phase 6 complete. Next: Phase 7 (FastAPI backend and database).
   generated migration/interoperability tests, before/after snapshot comparison), statuses
   PASSED/FAILED/PARTIAL/BLOCKED, evidence report; `kyberlift verify`, `make verify-demo`;
   sandbox design document (design only).
+- Phase 7: FastAPI app (versioned routes, validation, uniform errors, request log, OpenAPI),
+  eight tables with Alembic migration 0001, workspace allow-list for paths, optional bearer
+  token, audit events; `kyberlift serve`, `kyberlift db upgrade`, `make api`.
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
-  Phases 1–5 pass (68, 97, 124, 147 and 172 tests); the owner's Go is 1.27.3.
+  Phases 1–6 pass (68, 97, 124, 147, 172 and 180 tests; verifier PASSED on Go 1.27.3); the owner's Go is 1.27.3.
 
 ## Remaining
-Phases 7–12 (, verifier, API + DB,
+Phases 8–12 (, verifier, API + DB,
 dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/deployment).
 
 ## Tests executed (2026-11-11, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
-- `pytest`: 179 passed, 1 skipped after Phase 6 (171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 190 passed, 1 skipped after Phase 7 (179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
@@ -46,8 +49,9 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
 - Verification executes code only for bundled fixtures. The sandbox for other repositories is
   designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
-- Generated tests and the verifier have only been run on Go 1.24.7 (build sandbox); the owner's
-  machine has Go 1.27.3.
+- API: tested with SQLite only. PostgreSQL through docker compose is configured but not run
+  (no Docker daemon in the build environment). No API container image yet.
+- API: single shared token, no users or roles; scans and verification block the request.
 - No `apply` command: a verified patch is applied by the reviewer (`git apply`) until the GitHub
   pull-request flow (Phase 9) exists.
 - Test generation skips methods, functions with parameters it cannot fill, and server configs
@@ -64,10 +68,9 @@ dashboard, GitHub App, AI explanations, hardening + 30-example benchmark, docs/d
 - See README "Known gaps" for detection coverage limits.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-016).
+See docs/architecture-decisions.md (ADR-001 … ADR-017).
 
 ## Next steps
-1. Phase 7: FastAPI app, SQLAlchemy models + Alembic migrations (repositories, scan_runs,
-   crypto_findings, migration_plans, patch_runs, verification_runs, evidence_artifacts,
-   audit_events), workspace allow-list for paths, API tests. SQLite for tests, PostgreSQL via compose.
-2. Phase 8: React dashboard on that API.
+1. Phase 8: React + TypeScript + Vite + Tailwind dashboard on the API (10 pages), typed client,
+   Vitest. Needs a few read endpoints (dashboard summary, report, graph, findings across scans).
+2. Phase 9 needs the owner's GitHub App credentials and a test repository: will pause for those.

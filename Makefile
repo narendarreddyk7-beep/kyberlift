@@ -1,5 +1,5 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo dev clean
+.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api dev clean
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -43,6 +43,12 @@ patch-demo: ## preview the TLS recipe diff for the classical TLS fixture (writes
 
 verify-demo: ## scan, plan, patch and verify a scratch copy of the classical TLS fixture
 	./scripts/verify_demo.sh
+
+migrate: ## apply database migrations (KYBERLIFT_DATABASE_URL, default ./kyberlift.db)
+	$(PY)/kyberlift db upgrade
+
+api: migrate ## run the API on 127.0.0.1:8000 with examples/go as the approved workspace
+	KYBERLIFT_WORKSPACES="$(CURDIR)/examples/go" $(PY)/kyberlift serve
 
 dev: ## start local services (PostgreSQL only until the API exists)
 	docker compose up -d postgres

@@ -25,3 +25,4 @@ findings.json
 *.cdx.json
 /artifacts/
 .DS_Store
+*.db

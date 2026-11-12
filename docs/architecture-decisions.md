@@ -170,3 +170,21 @@ so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated whe
 * The evidence report is the verification record itself (no separate evidence store yet).
 * The run environment is reduced (GOPROXY=off, GOTOOLCHAIN=local, CGO_ENABLED=0, private TMPDIR)
   but is explicitly not a sandbox; see docs/security/sandbox-design.md.
+
+## ADR-017 — Backend API and database (Phase 7)
+* One FastAPI application created by a factory (`create_app(settings)`), so tests run the real app
+  against a temporary SQLite file migrated with the real Alembic migrations. A test asserts that
+  the migrations produce exactly the SQLAlchemy model schema.
+* SQLite is the default for local use; PostgreSQL is selected with `KYBERLIFT_DATABASE_URL` and the
+  optional `postgres` extra. JSON columns hold the full scan, plan, patch and verification
+  documents; the columns needed for filtering are also stored relationally.
+* The API code is under `packages/kyberlift/api` (not `apps/api`) so it is installed with the package.
+* Work is synchronous inside the request. A job queue is deferred until scans of real repositories
+  need it; no message broker is introduced.
+* "Preview" stores a plan row and a preview patch row. "Verify" regenerates the patch with the
+  approved plan id and refuses if its hash differs from the preview, so what is verified is what
+  was reviewed.
+* Authentication is one optional shared bearer token, compared in constant time. This is enough to
+  protect a single-user deployment; accounts, roles and per-repository permissions are Phase 11.
+* Request logs are JSON lines with method, path, status and duration only: no query strings,
+  bodies or headers.

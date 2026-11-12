@@ -390,6 +390,38 @@ def verify(
     raise typer.Exit(codes.get(v.status, 4))
 
 
+db_app = typer.Typer(help="Database maintenance for the API.", no_args_is_help=True)
+app.add_typer(db_app, name="db")
+
+
+@db_app.command("upgrade")
+def db_upgrade() -> None:
+    """Apply all database migrations to KYBERLIFT_DATABASE_URL."""
+    from kyberlift.api.config import Settings
+    from kyberlift.api.db import upgrade
+
+    url = Settings.from_env().database_url
+    upgrade(url)
+    typer.echo(f"Database is at the latest schema ({url.split('@')[-1]}).")
+
+
+@app.command()
+def serve(
+    host: Annotated[
+        str, typer.Option(help="Interface to bind. Keep 127.0.0.1 unless a token is configured.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
+) -> None:
+    """Run the HTTP API (settings come from KYBERLIFT_* environment variables)."""
+    import uvicorn
+
+    from kyberlift.api.config import Settings
+
+    if host not in {"127.0.0.1", "localhost", "::1"} and not Settings.from_env().api_token:
+        raise _fail("Refusing to listen on a non-loopback address without KYBERLIFT_API_TOKEN.", EXIT_USAGE)
+    uvicorn.run("kyberlift.api.app:create_app", factory=True, host=host, port=port)
+
+
 @app.command()
 def recipes(
     recipe_id: Annotated[str | None, typer.Argument(help="Show one recipe in full (JSON).")] = None,

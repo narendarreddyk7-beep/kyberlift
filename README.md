@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation and verification of Kyberlift's own fixtures work. The
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures and an HTTP API with a database work. The
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -155,6 +155,36 @@ tests, and compares the logged TLS settings before and after.
 and patch hashes, recipe version, Go toolchain, every step and test outcome, and limitations.
 Exit codes: `0` PASSED, `1` PARTIAL, `2` usage, `3` FAILED, `4` BLOCKED.
 
+### HTTP API
+
+```bash
+make api          # applies migrations, then serves http://127.0.0.1:8000 (docs at /api/docs)
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/health` | status, version, database, auth mode |
+| POST, GET | `/api/v1/repositories`, `/{id}` | register a directory inside an approved workspace; list; read |
+| POST, GET | `/api/v1/scans`, `/{id}`, `/{id}/findings`, `/{id}/cbom` | run a scan by repository id; results; validated CBOM |
+| POST | `/api/v1/migrations/preview` | plan and dry-run a recipe (stores plan and preview) |
+| GET | `/api/v1/migrations/{id}` | plan, proposed diff, state |
+| POST | `/api/v1/migrations/{id}/verify` | approve the previewed plan id, prepare and verify the patch |
+| GET | `/api/v1/verifications/{id}`, `/api/v1/evidence/{id}` | verification result, evidence files |
+| GET | `/api/v1/recipes` | available recipes |
+
+Safety properties, all enforced on the server and covered by tests:
+
+- Clients send a filesystem path only when registering a repository. It must be absolute, exist,
+  and resolve (after following symlinks) inside `KYBERLIFT_WORKSPACES`; it is re-checked on every
+  scan. With no workspace configured, nothing can be registered.
+- Verification requires the plan id from the preview in the request body. A wrong id, or a source
+  that changed since the preview, is refused.
+- `KYBERLIFT_API_TOKEN` turns on bearer-token authentication for every route except health.
+  `kyberlift serve` refuses to listen on a non-loopback address without it. There are no user
+  accounts or roles yet (Phase 11).
+- Scans and verification run inside the request (no background jobs yet), so large repositories
+  will make requests slow.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -165,7 +195,8 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 ```
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
-                        migration_planner, patch_engine, verifier, cli
+                        migration_planner, patch_engine, verifier, api, cli
+infrastructure/migrations/  Alembic migrations
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests
 docs/                   architecture decisions, JSON schema
