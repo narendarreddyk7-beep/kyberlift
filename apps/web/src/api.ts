@@ -1,0 +1,83 @@
+// Typed client for the Kyberlift API. The optional token lives in sessionStorage only
+// (cleared when the tab closes) and is never written into the page or the URL.
+import type * as T from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+const TOKEN_KEY = "kyberlift.token";
+export const getToken = (): string => {
+  try { return sessionStorage.getItem(TOKEN_KEY) ?? ""; } catch { return ""; }
+};
+export const setToken = (t: string): void => {
+  try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ }
+};
+
+async function request<R>(path: string, init: RequestInit = {}, text = false): Promise<R> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (init.body) headers["Content-Type"] = "application/json";
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError(0, "unreachable", "The Kyberlift API is not reachable. Start it with `make api` and reload.");
+  }
+  if (!res.ok) {
+    let code = "http_error";
+    let message = `The API answered with status ${res.status}.`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) ({ code, message } = body.error);
+    } catch { /* not JSON */ }
+    throw new ApiError(res.status, code, message);
+  }
+  return (text ? res.text() : res.json()) as Promise<R>;
+}
+
+const post = <R,>(path: string, body: unknown) => request<R>(path, { method: "POST", body: JSON.stringify(body) });
+const qs = (p: Record<string, string | undefined>) => {
+  const s = new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => !!e[1])).toString();
+  return s ? `?${s}` : "";
+};
+
+export const api = {
+  health: () => request<{ status: string; version: string; database: string; authentication: string }>("/health"),
+  dashboard: () => request<T.Dashboard>("/dashboard"),
+  repositories: () => request<T.Repository[]>("/repositories"),
+  repository: (id: string) => request<T.Repository>(`/repositories/${id}`),
+  registerRepository: (name: string, path: string) => post<T.Repository>("/repositories", { name, path }),
+  scans: (repositoryId?: string) => request<T.Scan[]>(`/scans${qs({ repository_id: repositoryId })}`),
+  startScan: (repositoryId: string) => post<T.Scan>("/scans", { repository_id: repositoryId }),
+  findings: (repositoryId?: string) => request<{ total: number; items: T.Finding[] }>(`/findings${qs({ repository_id: repositoryId })}`),
+  finding: (scanId: string, findingId: string) => request<T.FindingDetail>(`/scans/${scanId}/findings/${findingId}`),
+  graph: (scanId: string) => request<T.Graph>(`/scans/${scanId}/graph`),
+  plan: (scanId: string) => request<T.Plan>(`/scans/${scanId}/plan`),
+  recipes: () => request<T.Recipe[]>("/recipes"),
+  migrations: () => request<T.MigrationSummary[]>("/migrations"),
+  migration: (id: string) => request<T.Migration>(`/migrations/${id}`),
+  preview: (repositoryId: string, recipeId: string) => post<T.Migration>("/migrations/preview", { repository_id: repositoryId, recipe_id: recipeId }),
+  verify: (migrationId: string, planId: string) => post<T.Verification>(`/migrations/${migrationId}/verify`, { approve_plan_id: planId }),
+  verifications: () => request<T.VerificationSummary[]>("/verifications"),
+  verification: (id: string) => request<T.Verification>(`/verifications/${id}`),
+  evidence: (id: string) => request<{ name: string; content: string; sha256: string }>(`/evidence/${id}`),
+  settings: () => request<T.Settings>("/settings"),
+  scanResult: (scanId: string) => request<unknown>(`/scans/${scanId}/result`),
+  cbom: (scanId: string) => request<unknown>(`/scans/${scanId}/cbom`),
+  report: (scanId: string, ctx: Record<string, string | undefined>) => request<unknown>(`/scans/${scanId}/report${qs(ctx)}`),
+  reportMarkdown: (scanId: string, ctx: Record<string, string | undefined>) => request<string>(`/scans/${scanId}/report.md${qs(ctx)}`, {}, true),
+};
+
+/** Offer generated content as a file download (no data leaves the browser). */
+export function download(name: string, content: string, type = "application/json"): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

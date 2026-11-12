@@ -1,5 +1,5 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api dev clean
+.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api web web-test web-dev dev clean
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -49,6 +49,15 @@ migrate: ## apply database migrations (KYBERLIFT_DATABASE_URL, default ./kyberli
 
 api: migrate ## run the API on 127.0.0.1:8000 with examples/go as the approved workspace
 	KYBERLIFT_WORKSPACES="$(CURDIR)/examples/go" $(PY)/kyberlift serve
+
+web: ## install and build the dashboard; `make api` then serves it at http://127.0.0.1:8000
+	cd apps/web && npm ci --silent && npm run build
+
+web-test: ## type-check and unit-test the dashboard
+	cd apps/web && npm ci --silent && npm run typecheck && npm test
+
+web-dev: ## dashboard dev server on http://127.0.0.1:5173 (needs `make api` running)
+	cd apps/web && npm run dev
 
 dev: ## start local services (PostgreSQL only until the API exists)
 	docker compose up -d postgres

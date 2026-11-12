@@ -232,3 +232,104 @@ def test_bearer_token_is_enforced_on_the_server(tmp_path):
             assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized", (headers, path)
     ok = client.get(f"{V1}/repositories", headers={"Authorization": "Bearer s3cret-test-token"})
     assert ok.status_code == 200
+
+
+def test_dashboard_numbers_come_from_stored_rows(env):
+    client, workspace, *_ = env
+    empty = client.get(f"{V1}/dashboard").json()
+    assert empty["repositories"] == 0 and empty["findings_total"] == 0 and empty["recent_scans"] == []
+    tls = register(client, workspace / "classical-tls", "tls")
+    rsa = register(client, workspace / "classical-rsa-signature", "rsa")
+    client.post(f"{V1}/scans", json={"repository_id": tls})
+    sid = client.post(f"{V1}/scans", json={"repository_id": tls}).json()["id"]  # a second scan must not double count
+    client.post(f"{V1}/scans", json={"repository_id": rsa})
+    d = client.get(f"{V1}/dashboard").json()
+    assert (d["repositories"], d["scans"], d["findings_total"]) == (2, 3, 5)
+    assert d["findings_by_risk"] == {"HIGH": 2, "MEDIUM": 2, "UNKNOWN": 1} and d["findings_requiring_review"] == 5
+    assert d["active_migration_plans"] == 0 and d["successful_verifications"] == 0 and d["blocked_migrations"] == 0
+    assert d["recent_scans"][0]["repository_name"] == "rsa" and len(d["recent_scans"]) == 3
+    m = client.post(f"{V1}/migrations/preview", json={"repository_id": tls, "recipe_id": "go-tls-pq-readiness"}).json()
+    assert client.get(f"{V1}/dashboard").json()["active_migration_plans"] == 1
+    client.post(f"{V1}/migrations/{m['id']}/verify", json={"approve_plan_id": m["plan_id"]})
+    d = client.get(f"{V1}/dashboard").json()
+    assert d["active_migration_plans"] == 0 and d["successful_verifications"] == 1
+    listing = client.get(f"{V1}/migrations").json()
+    assert listing[0]["latest_verification"]["status"] == "PASSED" and listing[0]["changes"] == 2
+    assert client.get(f"{V1}/verifications").json()[0]["status"] == "PASSED"
+    found = client.get(f"{V1}/findings").json()
+    assert found["total"] == 5 and {f["repository_name"] for f in found["items"]} == {"tls", "rsa"}
+    assert client.get(f"{V1}/findings", params={"repository_id": tls}).json()["total"] == 2
+    assert all(
+        f["scan_run_id"] == sid for f in client.get(f"{V1}/findings", params={"repository_id": tls}).json()["items"]
+    )
+
+
+def test_finding_detail_report_graph_plan_and_settings(env):
+    client, workspace, *_ = env
+    repo = register(client, workspace / "classical-tls")
+    sid = client.post(f"{V1}/scans", json={"repository_id": repo}).json()["id"]
+    fid = next(
+        f["finding_id"]
+        for f in client.get(f"{V1}/scans/{sid}/findings").json()["items"]
+        if f["file_path"] == "server.go"
+    )
+    d = client.get(f"{V1}/scans/{sid}/findings/{fid}").json()
+    assert d["excerpt"]["available"] and d["excerpt"]["start_line"] == 8
+    assert any("CurvePreferences: []tls.CurveID{" in ln for ln in d["excerpt"]["lines"])
+    assert (
+        d["assessment"]["automation"]["recipe_id"] == "go-tls-pq-readiness"
+        and d["plan_items"][0]["state"] == "READY_FOR_REVIEW"
+    )
+    assert client.get(f"{V1}/scans/{sid}/findings/KLF-nope").status_code == 404
+    # The file changes after the scan: no stale or misleading excerpt is shown.
+    server = workspace / "classical-tls" / "server.go"
+    server.write_text("// moved\n" + server.read_text())
+    stale = client.get(f"{V1}/scans/{sid}/findings/{fid}").json()["excerpt"]
+    assert stale["available"] is False and "changed since this scan" in stale["reason"]
+
+    base = client.get(f"{V1}/scans/{sid}/report").json()
+    crit = client.get(
+        f"{V1}/scans/{sid}/report", params={"data_sensitivity": "long_lived_secret", "exposure": "internet"}
+    ).json()
+    assert base["by_risk"] == {"HIGH": 2} and crit["by_risk"] == {"CRITICAL": 2} and base["context_provided"] is False
+    md = client.get(f"{V1}/scans/{sid}/report.md")
+    assert md.headers["content-type"].startswith("text/plain") and md.text.startswith("# Kyberlift migration report")
+    assert client.get(f"{V1}/scans/{sid}/report", params={"exposure": "moon"}).status_code == 422
+    g = client.get(f"{V1}/scans/{sid}/graph").json()
+    assert {n["type"] for n in g["nodes"]} == {"repository", "source_file", "operation", "algorithm", "library"}
+    assert len(client.get(f"{V1}/scans/{sid}/plan").json()["items"]) == 2
+    assert client.get(f"{V1}/scans/{sid}/result").json()["scan_id"]
+    s = client.get(f"{V1}/settings").json()
+    assert s["approved_workspaces"] == [str(workspace.resolve())] and s["github_integration"]["configured"] is False
+    assert s["ai_assistant"]["configured"] is False and "api_token" not in json_text(s)
+
+
+def json_text(obj) -> str:
+    import json
+
+    return json.dumps(obj)
+
+
+def test_built_dashboard_is_served_without_shadowing_the_api(tmp_path, monkeypatch):
+    import kyberlift.api.app as app_module
+
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>Kyberlift</title>")
+    (dist / "assets" / "app.js").write_text("console.log(1)")
+    (tmp_path / "secret.txt").write_text("outside dist")
+    monkeypatch.setattr(app_module, "web_dist", lambda: dist.resolve())
+    url = f"sqlite:///{tmp_path / 'w.db'}"
+    upgrade(url)
+    client = TestClient(create_app(Settings(database_url=url)))
+    home = client.get("/")
+    assert home.status_code == 200 and "Kyberlift" in home.text
+    assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
+    assert client.get("/findings").text == home.text  # client-side routes fall back to index.html
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    assert (
+        client.get("/%2e%2e/secret.txt").text == home.text and "outside dist" not in client.get("/..%2fsecret.txt").text
+    )
+    assert client.get(f"{V1}/health").json()["status"] == "ok"
+    missing = client.get("/api/v1/nope")
+    assert missing.status_code == 404 and missing.json()["error"]["code"] == "not_found"

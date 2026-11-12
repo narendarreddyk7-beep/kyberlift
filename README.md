@@ -3,7 +3,7 @@
 Discovers cryptographic usage in source code and helps plan reviewable migrations to
 post-quantum cryptography.
 
-**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures and an HTTP API with a database work. The
+**Status: early pre-release.** The Go scanner, CLI, CycloneDX CBOM export, risk report, usage graph, migration planning and patch generation, verification of Kyberlift's own fixtures, an HTTP API with a database and a web dashboard work. The
 migration planning, patching, verification, API, dashboard and GitHub integration are
 not built yet (see `PROGRESS.md`). Kyberlift is not certified, validated or audited, and a
 clean scan does not show that a codebase is free of quantum-vulnerable cryptography.
@@ -185,6 +185,31 @@ Safety properties, all enforced on the server and covered by tests:
 - Scans and verification run inside the request (no background jobs yet), so large repositories
   will make requests slow.
 
+### Web dashboard
+
+Requires Node.js 22 or newer.
+
+```bash
+make web      # install packages and build apps/web/dist (once, and after UI changes)
+make api      # serves the API and the built dashboard at http://127.0.0.1:8000
+```
+
+For UI development use `make api` in one terminal and `make web-dev` in another
+(http://127.0.0.1:5173, proxied to the API). `make web-test` type-checks and runs the unit tests.
+
+Pages: landing, dashboard, repositories (register, scan, history, export), findings (search,
+sort, filters), finding detail (code excerpt, assessment, standards, recipes), usage graph,
+migration planner (preconditions, diff preview, approve and verify with a confirmation),
+verification results (steps, tests, environment, evidence downloads), reports and CBOM, settings.
+
+- Every number and table comes from the API. The only fixtures are in `src/test/` and are used
+  by unit tests alone.
+- Repository content (code, diffs, paths) is rendered as text, never as HTML, and the served
+  page carries a Content-Security-Policy that allows only same-origin scripts.
+- Fonts are bundled; the dashboard makes no third-party requests.
+- The settings page is read-only: configuration is changed through environment variables.
+  GitHub integration and the AI provider are shown as not available because they are not built.
+
 Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
 (`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
 
@@ -196,6 +221,7 @@ The JSON schema is in `docs/api/scan-result.schema.json`.
 go/analyzer/            Go AST analyzer (stdlib only) and its tests
 packages/kyberlift/     Python package: schema, scanner, cbom, risk_engine, crypto_graph, recipe_engine,
                         migration_planner, patch_engine, verifier, api, cli
+apps/web/               React + TypeScript + Vite + Tailwind dashboard
 infrastructure/migrations/  Alembic migrations
 examples/go/            synthetic fixtures with '// want:' labels + expected-findings.json
 tests/                  pytest unit and integration tests

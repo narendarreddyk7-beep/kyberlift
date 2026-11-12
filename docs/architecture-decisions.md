@@ -188,3 +188,22 @@ so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated whe
   protect a single-user deployment; accounts, roles and per-repository permissions are Phase 11.
 * Request logs are JSON lines with method, path, status and duration only: no query strings,
   bodies or headers.
+
+## ADR-018 — Web dashboard (Phase 8)
+* React 19, TypeScript, Vite, Tailwind 4, react-router. No component library, chart library or
+  state library: tables, a hand-drawn SVG graph and a small `useApi` hook cover the ten pages.
+* Design: deep navy with a restrained palette where colour means something. Severity colours are
+  used only for severity and always next to the word; violet is reserved for "unknown" so it is
+  never read as "low"; teal marks post-quantum and passed states. IBM Plex Sans/Mono are bundled
+  so no request leaves the origin. The landing page leads with a real diff the tool produced.
+* The API serves `apps/web/dist` when it exists (single process locally) with a strict CSP;
+  API routes keep priority and unknown `/api/` paths return the JSON 404.
+* The UI never computes or invents figures: the dashboard endpoint counts stored rows, with
+  findings taken from each repository's latest completed scan so repeated scans do not double count.
+* The finding page shows surrounding source lines only when the file still matches the scan;
+  otherwise it shows the stored snippet and says why.
+* The settings page is read-only by design. Editing server configuration from a browser would
+  need authentication and authorisation that do not exist until Phase 11.
+* Checked in a real browser: the full register, scan, preview, approve, verify flow was run in
+  headless Chrome against a live API. That run found two bugs the unit tests missed (a dialog
+  opened twice, and a global link colour overriding component colours); both are fixed.

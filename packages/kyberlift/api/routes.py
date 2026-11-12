@@ -10,10 +10,12 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from kyberlift import __version__
 from kyberlift.api.app import ApiError
 from kyberlift.api.config import Settings
 from kyberlift.api.models import (
@@ -27,6 +29,7 @@ from kyberlift.api.models import (
     VerificationRun,
 )
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
+from kyberlift.crypto_graph import build_graph
 from kyberlift.migration_planner import build_plan
 from kyberlift.patch_engine import (
     PatchError,
@@ -38,6 +41,7 @@ from kyberlift.patch_engine import (
 )
 from kyberlift.patch_engine.workspace import sha256_bytes
 from kyberlift.recipe_engine import load_recipes
+from kyberlift.risk_engine import DataSensitivity, Exposure, RiskContext, assess, build_report, render_markdown
 from kyberlift.scanner import AnalyzerError, ScanInputError, scan_path
 from kyberlift.schema import RiskLevel, ScanResult
 from kyberlift.verifier import verify_patch
@@ -364,6 +368,183 @@ def build_router(settings: Settings, session: Callable[[], Iterator[Session]], a
         e = get_or_404(db, EvidenceArtifact, evidence_id, "Evidence artifact")
         return {"id": e.id, "verification_id": e.verification_run_id, "kind": e.kind, "name": e.name,
                 "sha256": e.sha256, "created_at": e.created_at, "content": e.content}  # fmt: skip
+
+    # ---- read models for the dashboard -----------------------------------
+
+    def stored_result(db: Session, scan_id: str) -> tuple[ScanRun, ScanResult]:
+        run = get_or_404(db, ScanRun, scan_id, "Scan")
+        if run.result is None:
+            raise ApiError(409, "scan_failed", "This scan did not complete.")
+        return run, ScanResult.model_validate(run.result)
+
+    def latest_scans(db: Session) -> dict[str, ScanRun]:
+        """Most recent completed scan of each repository."""
+        latest: dict[str, ScanRun] = {}
+        for s in db.scalars(select(ScanRun).where(ScanRun.status == "COMPLETED").order_by(ScanRun.started_at)).all():
+            latest[s.repository_id] = s
+        return latest
+
+    @router.get("/dashboard", tags=["dashboard"])
+    def dashboard(db: Db) -> dict[str, Any]:
+        """Counts computed from stored rows only. Findings are those of each repository's latest completed scan."""
+        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
+        latest = latest_scans(db)
+        by_risk: dict[str, int] = {}
+        if latest:
+            rows = db.execute(
+                select(CryptoFinding.risk_level, func.count()).where(CryptoFinding.scan_id.in_([s.id for s in latest.values()]))
+                .group_by(CryptoFinding.risk_level)
+            ).all()  # fmt: skip
+            by_risk = {level: n for level, n in rows}
+        recent = db.scalars(select(ScanRun).order_by(ScanRun.started_at.desc()).limit(8)).all()
+        patches = db.scalars(select(PatchRun)).all()
+        verifications = db.scalars(select(VerificationRun)).all()
+        return {
+            "repositories": len(names),
+            "scans": db.scalar(select(func.count()).select_from(ScanRun)) or 0,
+            "findings_total": sum(by_risk.values()),
+            "findings_by_risk": by_risk,
+            "findings_requiring_review": sum(
+                n for lvl, n in by_risk.items() if lvl in {"CRITICAL", "HIGH", "MEDIUM", "UNKNOWN"}
+            ),
+            "active_migration_plans": sum(
+                1 for p in patches if p.status == "PREPARED" and p.state == "READY_FOR_REVIEW"
+            ),
+            "successful_verifications": sum(1 for v in verifications if v.status == "PASSED"),
+            "blocked_migrations": sum(1 for v in verifications if v.status in {"BLOCKED", "FAILED"}),
+            "recent_scans": [
+                {**scan_out(s).model_dump(mode="json"), "repository_name": names.get(s.repository_id, "")}
+                for s in recent
+            ],
+        }
+
+    @router.get("/findings", tags=["dashboard"])
+    def all_findings(db: Db, repository_id: str | None = None) -> dict[str, Any]:
+        """Findings of the latest completed scan of each repository (filtering and sorting happen in the UI)."""
+        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
+        items: list[dict[str, Any]] = []
+        for repo_id, s in latest_scans(db).items():
+            if repository_id and repo_id != repository_id:
+                continue
+            rows = db.scalars(
+                select(CryptoFinding)
+                .where(CryptoFinding.scan_id == s.id)
+                .order_by(CryptoFinding.file_path, CryptoFinding.start_line)
+            ).all()
+            items += [
+                {**r.data, "scan_run_id": s.id, "repository_name": names.get(repo_id, ""), "repository_row_id": repo_id}
+                for r in rows
+            ]
+        return {"total": len(items), "items": items}
+
+    @router.get("/scans/{scan_id}/findings/{finding_id}", tags=["scans"])
+    def finding_detail(scan_id: str, finding_id: str, db: Db) -> dict[str, Any]:
+        run, result = stored_result(db, scan_id)
+        finding = next((f for f in result.findings if f.finding_id == finding_id), None)
+        if finding is None:
+            raise ApiError(404, "not_found", "Finding not found.")
+        plan = build_plan(result)
+        excerpt: dict[str, Any] = {"available": False, "reason": "", "start_line": 0, "lines": []}
+        try:
+            root = repo_path(get_or_404(db, Repository, run.repository_id, "Repository"))
+            target = (root / finding.file_path).resolve()
+            if not target.is_relative_to(root) or not target.is_file() or target.stat().st_size > 1_048_576:
+                raise ApiError(409, "excerpt_unavailable", "file is missing, too large or outside the repository")
+            lines = target.read_text(encoding="utf-8", errors="replace").split("\n")
+            first = max(1, finding.start_line - 4)
+            last = min(len(lines), finding.end_line + 4)
+            current = lines[finding.start_line - 1].strip() if finding.start_line <= len(lines) else ""
+            if current != finding.source_evidence.snippet.split("\n")[0].strip():
+                raise ApiError(409, "excerpt_unavailable", "the file changed since this scan; scan again")
+            excerpt = {"available": True, "reason": "", "start_line": first, "lines": lines[first - 1 : last]}
+        except ApiError as exc:
+            excerpt["reason"] = exc.message
+        return {
+            "finding": finding.model_dump(mode="json"),
+            "assessment": assess(finding).model_dump(mode="json"),
+            "plan_items": [i.model_dump(mode="json") for i in plan.items if i.finding_id == finding_id],
+            "expert_review": [e.model_dump(mode="json") for e in plan.expert_review if e.finding_id == finding_id],
+            "excerpt": excerpt,
+            "repository_id": run.repository_id,
+        }
+
+    def risk_context(
+        data_sensitivity: DataSensitivity | None, exposure: Exposure | None, long_lived: bool | None
+    ) -> RiskContext:
+        return RiskContext(data_sensitivity=data_sensitivity or DataSensitivity.UNKNOWN, exposure=exposure or Exposure.UNKNOWN,
+                           long_lived_signatures=long_lived)  # fmt: skip
+
+    @router.get("/scans/{scan_id}/report", tags=["scans"])
+    def scan_report(scan_id: str, db: Db, data_sensitivity: DataSensitivity | None = None, exposure: Exposure | None = None,
+                    long_lived_signatures: bool | None = None) -> dict[str, Any]:  # fmt: skip
+        _, result = stored_result(db, scan_id)
+        return build_report(result, risk_context(data_sensitivity, exposure, long_lived_signatures)).model_dump(
+            mode="json"
+        )
+
+    @router.get("/scans/{scan_id}/report.md", tags=["scans"], response_class=PlainTextResponse)
+    def scan_report_markdown(scan_id: str, db: Db, data_sensitivity: DataSensitivity | None = None,
+                             exposure: Exposure | None = None, long_lived_signatures: bool | None = None) -> str:  # fmt: skip
+        _, result = stored_result(db, scan_id)
+        return render_markdown(build_report(result, risk_context(data_sensitivity, exposure, long_lived_signatures)))
+
+    @router.get("/scans/{scan_id}/graph", tags=["scans"])
+    def scan_graph(scan_id: str, db: Db) -> dict[str, Any]:
+        _, result = stored_result(db, scan_id)
+        return build_graph(result).model_dump(mode="json")
+
+    @router.get("/scans/{scan_id}/plan", tags=["scans"])
+    def scan_plan(scan_id: str, db: Db) -> dict[str, Any]:
+        """The migration plan for the stored scan result (read-only; nothing is generated)."""
+        _, result = stored_result(db, scan_id)
+        return build_plan(result).model_dump(mode="json")
+
+    @router.get("/scans/{scan_id}/result", tags=["scans"])
+    def scan_result(scan_id: str, db: Db) -> dict[str, Any]:
+        run, _ = stored_result(db, scan_id)
+        assert run.result is not None
+        return run.result
+
+    @router.get("/migrations", tags=["migrations"])
+    def list_migrations(db: Db, repository_id: str | None = None) -> list[dict[str, Any]]:
+        names = {r.id: r.name for r in db.scalars(select(Repository)).all()}
+        q = select(PatchRun).order_by(PatchRun.created_at.desc()).limit(200)
+        if repository_id:
+            q = q.where(PatchRun.repository_id == repository_id)
+        out = []
+        for p in db.scalars(q).all():
+            vs = db.scalars(
+                select(VerificationRun)
+                .where(VerificationRun.patch_run_id == p.id)
+                .order_by(VerificationRun.executed_at.desc())
+            ).all()
+            out.append({"id": p.id, "repository_id": p.repository_id, "repository_name": names.get(p.repository_id, ""),
+                        "recipe_id": p.recipe_id, "status": p.status, "state": p.state, "preview": p.preview,
+                        "created_at": p.created_at, "changes": len(p.data.get("applied", [])),
+                        "latest_verification": {"id": vs[0].id, "status": vs[0].status} if vs else None})  # fmt: skip
+        return out
+
+    @router.get("/verifications", tags=["migrations"])
+    def list_verifications(db: Db) -> list[dict[str, Any]]:
+        rows = db.scalars(select(VerificationRun).order_by(VerificationRun.executed_at.desc()).limit(200)).all()
+        return [{"id": v.id, "migration_id": v.patch_run_id, "status": v.status, "state": v.state,
+                 "executed_at": v.executed_at, "summary": v.data.get("summary", ""),
+                 "recipe_id": v.data.get("recipe_id", "")} for v in rows]  # fmt: skip
+
+    @router.get("/settings", tags=["system"])
+    def read_settings() -> dict[str, Any]:
+        """Effective configuration. Read-only: settings are changed through environment variables."""
+        return {
+            "version": __version__,
+            "approved_workspaces": [str(w) for w in settings.workspaces],
+            "authentication": "bearer token" if settings.api_token else "disabled (local single-user mode)",
+            "database": settings.database_url.split("://")[0],
+            "scanner": {"languages": ["go"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
+                        "ignored_directories": ["vendor", "node_modules", "testdata", "third_party", ".*", "_*"]},
+            "verification": "Kyberlift's own fixtures only (no sandbox for other code yet)",
+            "github_integration": {"configured": False, "note": "Not implemented yet (Phase 9)."},
+            "ai_assistant": {"configured": False, "note": "Not implemented yet (Phase 10). Nothing is sent to any AI service."},
+        }  # fmt: skip
 
     @router.get("/recipes", tags=["migrations"])
     def list_recipes() -> list[dict[str, Any]]:

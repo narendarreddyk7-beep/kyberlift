@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+/* Design tokens. Severity colours are used for severity only; teal marks post-quantum states. */
+:root {
+  --ink: #0e1726;
+  --panel: #152238;
+  --raised: #1b2b45;
+  --line: #26364f;
+  --text: #e6ecf5;
+  --muted: #93a3ba;
+  --action: #8fb4ff;
+  --action-ink: #0e1726;
+  --pq: #5fd0c5;
+  --critical: #ff6b70;
+  --high: #f59a54;
+  --medium: #e8c547;
+  --unknown: #b49cff;
+  --low: #7dbbea;
+  --info: #93a3ba;
+  --add: rgba(95, 208, 197, 0.14);
+  --del: rgba(255, 107, 112, 0.14);
+}
+:root.light {
+  --ink: #f4f6fa;
+  --panel: #ffffff;
+  --raised: #eef2f8;
+  --line: #d3dbe7;
+  --text: #142033;
+  --muted: #55667e;
+  --action: #1f4fbf;
+  --action-ink: #ffffff;
+  --pq: #0b7d73;
+  --critical: #c2202a;
+  --high: #b8540a;
+  --medium: #846a00;
+  --unknown: #6541c9;
+  --low: #1c6aa8;
+  --info: #55667e;
+  --add: rgba(11, 125, 115, 0.12);
+  --del: rgba(194, 32, 42, 0.1);
+}
+
+@theme {
+  --color-ink: var(--ink);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-action: var(--action);
+  --color-action-ink: var(--action-ink);
+  --color-pq: var(--pq);
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* In the base layer so that utility classes on an element always win over these defaults. */
+@layer base {
+  html { background: var(--ink); color: var(--text); }
+  body { margin: 0; font-family: var(--font-sans); font-size: 15px; line-height: 1.5; }
+  :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 2px; }
+  a { color: var(--action); text-underline-offset: 3px; }
+  table { border-collapse: collapse; width: 100%; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

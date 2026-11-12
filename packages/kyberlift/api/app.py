@@ -8,11 +8,12 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -114,4 +115,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from kyberlift.api.routes import build_router
 
     app.include_router(build_router(settings, session, actor), prefix="/api/v1")
+
+    # Serve the built dashboard (apps/web/dist) when it exists, so one process is enough locally.
+    dist = web_dist()
+    if dist is not None:
+        index = dist / "index.html"
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def dashboard(path: str) -> Response:
+            if path.startswith("api/"):
+                return _error(404, "not_found", "No such API route.")
+            candidate = (dist / path).resolve()
+            if path and candidate.is_file() and candidate.is_relative_to(dist):
+                return FileResponse(candidate)
+            return FileResponse(index, headers=SECURITY_HEADERS)  # single-page app: the client router takes over
+
     return app
+
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def web_dist() -> Path | None:
+    dist = Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
+    return dist.resolve() if (dist / "index.html").is_file() else None
