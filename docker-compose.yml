@@ -1,11 +1,51 @@
-# Local development services. Only PostgreSQL exists so far; the API and web
-# services are added when Phases 7 and 8 are implemented.
+# Kyberlift with Docker Compose. See docs/deployment.md.
+#
+#   docker compose build
+#   docker compose run --rm api kyberlift users add alice --role admin     (once; prompts for a password)
+#   docker compose up -d
+#   open http://127.0.0.1:8000
+#
+# Repositories to scan are mounted read-only under /workspaces. Set KYBERLIFT_HOST_WORKSPACE in
+# .env to the folder on this machine that holds them (default: ./examples/go).
+#
+# PostgreSQL is optional: `docker compose --profile postgres up -d` and set
+# KYBERLIFT_CONTAINER_DATABASE_URL=postgresql+psycopg://kyberlift:<password>@postgres:5432/kyberlift in .env.
+#
+# The same .env serves `make api` on the host, so values that differ inside the container are set
+# below; `environment` overrides `env_file`.
 services:
+  api:
+    build: .
+    image: kyberlift:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KYBERLIFT_WORKSPACES: /workspaces
+      KYBERLIFT_DATABASE_URL: ${KYBERLIFT_CONTAINER_DATABASE_URL:-sqlite:////data/kyberlift.db}
+      KYBERLIFT_GO_ANALYZER: /usr/local/bin/kyberlift-go-analyzer
+      KYBERLIFT_GO_ANALYZER_SRC: ""
+    ports:
+      - "127.0.0.1:8000:8000" # loopback only; put an HTTPS reverse proxy in front for network access
+    volumes:
+      - kyberlift-data:/data
+      - ${KYBERLIFT_HOST_WORKSPACE:-./examples/go}:/workspaces:ro
+    read_only: true
+    tmpfs:
+      # exec is needed: verification compiles Go test binaries here and runs them
+      # (Docker mounts tmpfs noexec by default).
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
+      - /home/kyberlift:rw,exec,nosuid,nodev,size=1g,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   postgres:
+    profiles: ["postgres"]
     image: postgres:16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-kyberlift}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-} # the postgres image refuses to start without one
       POSTGRES_DB: ${POSTGRES_DB:-kyberlift}
     ports:
       - "127.0.0.1:5432:5432" # loopback only; never exposed publicly
@@ -16,5 +56,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
 volumes:
+  kyberlift-data:
   pgdata:

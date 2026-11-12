@@ -8,6 +8,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-not-secret
+          POSTGRES_DB: kyberlift_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      KYBERLIFT_TEST_POSTGRES_URL: postgresql+psycopg://postgres:ci-only-not-secret@127.0.0.1:5432/kyberlift_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -20,9 +31,42 @@ jobs:
         with:
           node-version: "22"
       - run: make setup
+      - run: .venv/bin/pip install "psycopg[binary]>=3.1"
       - run: make lint
       - run: make test
       - run: make web-test
       - run: make web
+      - run: make benchmark
+      - run: make demo
       - run: go install golang.org/x/vuln/cmd/govulncheck@latest
       - run: make audit
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - name: refuses to start without an admin
+        run: |
+          if docker compose run --rm api; then echo "started without an admin"; exit 1; fi
+      - name: create an admin, start, wait for healthy
+        run: |
+          printf 'ci-password-not-secret\n' | docker compose run --rm -T api kyberlift users add ci --role admin --password-stdin
+          docker compose up -d
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q api)")" = healthy ] && break
+            sleep 2
+          done
+          docker compose ps
+          curl -fsS http://127.0.0.1:8000/api/v1/health
+      - name: sign in, scan, preview and verify a mounted example
+        run: |
+          H='-H X-Kyberlift-Request:1 -H Content-Type:application/json'
+          curl -fsS -c jar $H -X POST http://127.0.0.1:8000/api/v1/auth/login -d '{"username":"ci","password":"ci-password-not-secret"}'
+          REPO=$(curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/repositories -d '{"name":"classical-tls","path":"/workspaces/classical-tls"}' | jq -r .id)
+          curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/scans -d "{\"repository_id\":\"$REPO\"}" | jq -e '.status == "COMPLETED"'
+          M=$(curl -fsS -b jar $H -X POST http://127.0.0.1:8000/api/v1/migrations/preview -d "{\"repository_id\":\"$REPO\",\"recipe_id\":\"go-tls-pq-readiness\"}")
+          curl -fsS -b jar $H -X POST "http://127.0.0.1:8000/api/v1/migrations/$(echo "$M" | jq -r .id)/verify" \
+            -d "{\"approve_plan_id\":\"$(echo "$M" | jq -r .plan_id)\"}" | jq -e '.status == "PASSED"'
+      - if: always()
+        run: docker compose logs api

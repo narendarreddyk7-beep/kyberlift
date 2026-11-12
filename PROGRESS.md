@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 11 complete. Phase 9 live GitHub test still waits for the owner's GitHub App. Next: Phase 12 (documentation, containers, deployment plan, demo).
+Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-release). Still waiting on the owner: a live GitHub App test, a live AI model test, a real `docker compose build` (or a push so CI runs it).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,
@@ -50,11 +50,21 @@ Phase 11 complete. Phase 9 live GitHub test still waits for the owner's GitHub A
 - Confirmed by the project owner on macOS (Python 3.15 venv): lint clean, Go tests pass,
   Phases 1–10 pass (latest: 225 Python and 23 web tests; dashboard loads in the owner's browser); the owner's Go is 1.27.3.
 
-## Remaining
-Phase 12 (documentation, container images, deployment plan, demo script). Open security items are
-listed in docs/security/security-review.md (rate limiting at a proxy, background jobs, sandbox).
+- Phase 12: container image (Dockerfile, .dockerignore) and hardened Compose file (non-root,
+  read-only root, no capabilities, read-only repositories, loopback port, optional PostgreSQL
+  profile); `make demo` end-to-end script with a test; deployment guide; architecture overview;
+  user guide split out of the README; README rewritten; CHANGELOG; ADR-022; `make help`;
+  PostgreSQL test (opt-in locally, always in CI); CI builds and exercises the real image.
+- Confirmed by the project owner on macOS: Phase 11 accounts flow (CLI accounts, admin
+  registration through the API, viewer sees only the granted repository, controls hidden).
 
-## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18)
+## Remaining
+Beyond the MVP, in priority order: a sandbox so verification can run on any repository
+(docs/security/sandbox-design.md); a job queue for scans and verification; more recipes (TLS
+certificates and signatures need ML-DSA support in the ecosystem first); type-aware analysis for
+method calls; other languages. Open security items: docs/security/security-review.md.
+
+## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18, PostgreSQL 16)
 - `go vet ./... && go test ./...` in go/analyzer: pass (9 test functions, 25 table cases).
 - Web: `tsc` clean, 29 Vitest tests pass, production build succeeds; sign-in, viewer view and
   sign-out exercised in headless Chromium against a live API with no console errors.
@@ -63,23 +73,29 @@ listed in docs/security/security-review.md (rate limiting at a proxy, background
   scan succeeds after an operator grant; the server log contains no password.
 - `make audit`: secret scan 0 findings, pip-audit no known vulnerabilities, npm audit 0;
   govulncheck not run here (Go module proxy unreachable), CI runs it.
+- PostgreSQL 16 (local server): migrations up and down and the full API flow with accounts pass.
+- Container: no registry reachable here, so the image was not built. Build stages simulated
+  from a clean context and run as uid 10001 with a read-only tree: refuses to start without an
+  admin, healthcheck passes, scan/preview/verify PASSED. Compose security options checked with a
+  real scratch-based probe container (found and fixed the tmpfs noexec problem).
+- `make demo`: completes with verification PASSED.
 - `make benchmark`: benchmark set precision 0.97, recall 0.80 (37 TP, 1 FP, 9 FN on 36 repositories).
-- `pytest`: 247 passed, 1 skipped after Phase 11 (224 after Phase 10; 212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
+- `pytest`: 263 passed, 3 skipped after Phase 12 (the 2 PostgreSQL tests pass when a server is given; 247 after Phase 11; 224 after Phase 10; 212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
 - `ruff check`, `ruff format --check`, `mypy --strict`: clean.
 - All fixtures except `invalid-source` build with `go build ./...`.
 
 ## Known bugs / limitations
-- Not run: Docker. The daemon is not running in the build environment, so `make dev` /
-  docker-compose.yml is untested. The GitHub Actions workflow has not been run either.
+- Not run: a real `docker compose build`/`up` (no registry reachable in the build environment)
+  and the GitHub Actions workflow. Both run in CI on the first push.
 - Fixture snippets include the `// want:` label comments (cosmetic).
 - Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
 - Verification executes code only for bundled fixtures. The sandbox for other repositories is
   designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
-- API: tested with SQLite only. PostgreSQL through docker compose is configured but not run
-  (no Docker daemon in the build environment). No API container image yet.
+- PostgreSQL: tested against a local PostgreSQL 16 server and in CI (opt-in test), not through
+  the Compose postgres profile.
 - AI: never run against a real model. Tests use recorded request/response shapes from the
   providers' documentation; real behaviour depends on the model the operator chooses.
 - GitHub: never run against real GitHub. All tests use the in-memory fake; real behaviour
@@ -89,12 +105,11 @@ listed in docs/security/security-review.md (rate limiting at a proxy, background
 - API: scans and verification still run inside the request; login throttling is per process
   and in memory (see the security review for all open items). Accounts are local to Kyberlift
   (no SSO).
-- No `apply` command: a verified patch is applied by the reviewer (`git apply`) until the GitHub
-  pull-request flow (Phase 9) exists.
+- No `apply` command: a verified patch reaches the repository only as a pull request (or by the
+  reviewer running `git apply`); Kyberlift never writes to a repository itself.
 - Test generation skips methods, functions with parameters it cannot fill, and server configs
   held in package variables (their certificates cannot be trusted by a test peer).
-- Risk context is per repository, not per service or path. Recipes can plan changes, but patch
-  generation is not implemented, so every assessment still reports automation as not available.
+- Risk context is per repository, not per service or path.
 - Recipe preconditions use scan facts only: go.work files, runtime GODEBUG and dependency
   compatibility are not checked at plan time (the last is a verification step).
 - The usage graph has no service/peer nodes; nothing static supports them.
@@ -102,12 +117,14 @@ listed in docs/security/security-review.md (rate limiting at a proxy, background
   the separate `cyclonedx-cli` tool.
 - CIRCL SLH-DSA rule omitted (package path unverified). CIRCL rules are covered only by a Go
   unit test, not by a compilable fixture (module proxy unreachable here).
-- See README "Known gaps" for detection coverage limits.
+- Detection coverage limits: docs/user-guide.md ("Known gaps") and docs/benchmark.md.
 
 ## Important decisions
-See docs/architecture-decisions.md (ADR-001 … ADR-021).
+See docs/architecture-decisions.md (ADR-001 … ADR-022).
 
 ## Next steps
 1. Owner (optional): live GitHub pull-request test (docs/security/github-app.md); live AI test
    with a local model (docs/security/ai-assistant.md).
-2. Phase 12: README completion, container images, deployment plan, reproducible demo script.
+2. Owner: `docker compose build` and the container steps in docs/deployment.md on a machine with
+   Docker, or push to GitHub so CI builds and tests the image.
+3. Then the post-MVP work listed under Remaining, starting with the verification sandbox.

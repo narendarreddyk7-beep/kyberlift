@@ -269,3 +269,20 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Scanner quality is measured on a separate benchmark set written after the scanner, scored on
   exact file, line and rule. The published counts are checked by the test suite so they cannot
   drift from the code.
+
+## ADR-022 — One container image with the source-tree layout (Phase 12)
+* One image holds the API, the built dashboard, the prebuilt Go analyzer and the Go toolchain.
+  Separate images for API and dashboard would add a second server and a CORS setup for no
+  benefit: the API already serves the dashboard with a strict Content-Security-Policy.
+* The Go toolchain is in the image because verification builds and tests Go code. It adds
+  size; a scan-only image could drop it later.
+* The package is installed in editable mode under `/app`, keeping the source-tree layout,
+  because migrations, the dashboard build, the analyzer source and the verification fixtures are
+  located relative to it. Packaging them as package data is a possible later cleanup.
+* Runtime hardening in Compose: non-root uid 10001, read-only root filesystem with in-memory
+  `/tmp` and home, all capabilities dropped, `no-new-privileges`, repositories mounted
+  read-only, port published on loopback only. The server refuses to listen on all interfaces
+  until an admin account or API token exists.
+* Container-specific values (database location, analyzer path, workspace) are set in the
+  Compose `environment`, which overrides the shared `.env`, so one `.env` serves both
+  `make api` and the container.

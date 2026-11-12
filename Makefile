@@ -1,5 +1,8 @@
 PY := .venv/bin
-.PHONY: setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo migrate api web web-test web-dev dev audit benchmark clean
+.PHONY: help setup versions test test-go test-py lint labels scan-demo cbom-demo report-demo plan-demo patch-demo verify-demo demo migrate api web web-test web-dev dev audit benchmark clean
+
+help: ## list every target
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
 
 setup: ## create the virtualenv and install Kyberlift in editable mode
 	python3 -m venv .venv
@@ -20,15 +23,15 @@ benchmark: ## scanner precision/recall on labelled repositories; fails if docs/b
 	$(PY)/python scripts/benchmark.py
 	$(PY)/python scripts/benchmark.py --check
 
-test: test-go test-py
+test: test-go test-py ## Go and Python tests
 
-test-go:
+test-go: ## Go analyzer vet and tests
 	cd go/analyzer && go vet ./... && go test -count=1 ./...
 
-test-py:
+test-py: ## Python tests
 	$(PY)/pytest -q
 
-lint:
+lint: ## ruff, mypy, go vet and the label check
 	@test -z "$$(gofmt -l go/analyzer)" || (echo "gofmt needed in go/analyzer"; exit 1)
 	$(PY)/ruff check .
 	$(PY)/ruff format --check .
@@ -56,6 +59,9 @@ patch-demo: ## preview the TLS recipe diff for the classical TLS fixture (writes
 verify-demo: ## scan, plan, patch and verify a scratch copy of the classical TLS fixture
 	./scripts/verify_demo.sh
 
+demo: ## full end-to-end demo (scan, CBOM, report, graph, plan, approved patch, verification) into ./demo-output
+	./scripts/demo.sh
+
 migrate: ## apply database migrations (KYBERLIFT_DATABASE_URL, default ./kyberlift.db)
 	$(PY)/kyberlift db upgrade
 
@@ -73,8 +79,8 @@ web-test: ## type-check and unit-test the dashboard
 web-dev: ## dashboard dev server on http://127.0.0.1:5173 (needs `make api` running)
 	cd apps/web && npm run dev
 
-dev: ## start local services (PostgreSQL only until the API exists)
-	docker compose up -d postgres
+dev: ## start PostgreSQL for development (docker compose, postgres profile)
+	docker compose --profile postgres up -d postgres
 
-clean:
-	rm -rf .pytest_cache .mypy_cache .ruff_cache findings.json
+clean: ## remove test caches and demo output
+	rm -rf .pytest_cache .mypy_cache .ruff_cache findings.json demo-output

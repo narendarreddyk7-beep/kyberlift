@@ -521,7 +521,7 @@ def db_upgrade() -> None:
 @app.command()
 def serve(
     host: Annotated[
-        str, typer.Option(help="Interface to bind. Keep 127.0.0.1 unless a token is configured.")
+        str, typer.Option(help="Interface to bind. Other than loopback needs an admin account or KYBERLIFT_API_TOKEN.")
     ] = "127.0.0.1",
     port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
 ) -> None:

@@ -26,3 +26,5 @@ findings.json
 /artifacts/
 .DS_Store
 *.db
+demo-output/
+demo-accounts.db
