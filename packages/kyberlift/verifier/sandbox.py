@@ -259,11 +259,26 @@ class Sandbox:
         return [
             "run", "--rm", "--name", name, "--pull", "never", "--runtime", c.runtime, "--network", network,
             "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--user", f"{SANDBOX_UID}:{SANDBOX_UID}", "--pids-limit", str(c.pids),
+            "--user", f"{SANDBOX_UID}:{SANDBOX_UID}", *self._process_limit(),
             "--memory", f"{c.memory_mb}m", "--memory-swap", f"{c.memory_mb}m", "--cpus", f"{c.cpus:g}",
             "--ulimit", "core=0", "--ulimit", "nofile=4096:4096", "--log-driver", "none", "--hostname", "sandbox",
             "--tmpfs", f"{TMP}:rw,exec,nosuid,nodev,size={c.tmp_mb}m,mode=1777", "--entrypoint", "",
         ]  # fmt: skip
+
+    def _process_limit(self) -> list[str]:
+        """The cap on processes and threads, in the form the runtime actually enforces.
+
+        runc counts the container's tasks in a host cgroup, so --pids-limit is the cap. gVisor and
+        Kata run the code under their own kernel: there --pids-limit counts the runtime's own host
+        tasks instead (measured in CI: 400 processes started under --pids-limit 128), and the cap
+        that works inside is RLIMIT_NPROC, which that kernel counts per sandbox. The host limit is
+        then kept as a wider backstop so that it does not starve the runtime itself. RLIMIT_NPROC is
+        not used with runc, where it would count every process of this uid on the whole host.
+        """
+        pids = self.cfg.pids
+        if is_isolating_runtime(self.cfg.runtime, None):
+            return ["--pids-limit", str(pids * 8), "--ulimit", f"nproc={pids}:{pids}"]
+        return ["--pids-limit", str(pids)]
 
     def _env_args(self, extra: dict[str, str]) -> list[str]:
         env = {

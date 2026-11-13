@@ -14,10 +14,12 @@ sandbox cannot start, the run is `BLOCKED`; Kyberlift never falls back to runnin
 **Status.** The hardening below is exercised by `tests/integration/test_sandbox.py` with real
 containers, including tests in which the code under verification tries to reach the network, write
 outside its scratch space, read host secrets, run for ever, flood its output, exhaust memory and
-start hundreds of processes. On the development machine those tests ran with `runc` through a
-switch that only tests can reach, because gVisor could not be installed there. The CI job
-`sandbox-gvisor` runs the same tests under gVisor; until you have seen that job pass, treat the
-gVisor path as untested. Kyberlift has had no external security review.
+start hundreds of processes. CI runs them twice: under `runc` through a switch that only tests can
+reach (job `sandbox`), and under gVisor through the real policy (job `sandbox-gvisor`). The first
+gVisor run passed 35 of 36 and showed that the process limit was not enforced there; the limit was
+changed to `RLIMIT_NPROC` in response. Check the latest result of `sandbox-gvisor` before relying on
+it: that job is still allowed to fail without failing the workflow. Kata Containers is accepted by
+the policy but has never been run. Kyberlift has had no external security review.
 
 ## What a command gets
 
@@ -28,7 +30,7 @@ gVisor path as untested. Kyberlift has had no external security review.
 | No host files or secrets | Fresh container from the image; the only host directory mounted is a filtered copy of the source (no `.git`, no symlinks, no credential-like files), read-only. The environment is built from scratch; nothing is inherited from Kyberlift's process. |
 | Read-only everything | Read-only root, read-only source, read-only module cache. Writable: `/tmp` and the build cache, both size-capped memory filesystems. |
 | No privileges | User 65534, all capabilities dropped, `no-new-privileges`, Docker's default seccomp profile. |
-| Limits | Memory (no swap), CPUs, process count, wall-clock time per step, and a cap on captured output. Exceeding the time or output cap stops the container. |
+| Limits | Memory (no swap), CPUs, process count, wall-clock time per step, and a cap on captured output. Exceeding the time or output cap stops the container. Under gVisor and Kata the process cap is set as `RLIMIT_NPROC`, because `--pids-limit` there counts the runtime's own host tasks, not the processes inside. |
 | Nothing left behind | Containers and scratch volumes are removed when the run ends, pass or fail. |
 | No implicit downloads | The image is never pulled for you (`--pull never`). |
 

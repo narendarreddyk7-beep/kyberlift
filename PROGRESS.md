@@ -119,6 +119,8 @@ support in the ecosystem first); detection of types that cross files; other lang
   process exhaustion, and a full API verify of a non-fixture repository. They ran under `runc`
   via a test-only switch: gVisor could not be downloaded in the development workspace, so the
   real runtime policy is covered only by unit tests there and by the CI job `sandbox-gvisor`.
+  First gVisor run in CI (2026-11-13): 35 of 36 passed; the process limit was not enforced and
+  was changed to RLIMIT_NPROC, which has not yet been seen to pass.
   The download step was tested against a module proxy on disk, not proxy.golang.org. Not tried on
   macOS.
 - PostgreSQL: tested against a local PostgreSQL 16 server and in CI (opt-in test), not through

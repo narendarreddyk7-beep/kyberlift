@@ -108,7 +108,11 @@ def test_every_command_is_started_with_the_full_set_of_restrictions(tmp_path):
     assert value("--runtime") == ["runsc"] and value("--network") == ["none"] and value("--pull") == ["never"]
     assert value("--cap-drop") == ["ALL"] and value("--security-opt") == ["no-new-privileges"]
     assert value("--user") == ["65534:65534"] and "--read-only" in args and "--privileged" not in args
-    assert value("--memory") == ["2048m"] and value("--memory-swap") == ["2048m"] and value("--pids-limit") == ["512"]
+    assert value("--memory") == ["2048m"] and value("--memory-swap") == ["2048m"]
+    # Under gVisor the cap that works inside is RLIMIT_NPROC; the host limit is a wider backstop.
+    assert "nproc=512:512" in value("--ulimit") and value("--pids-limit") == ["4096"]
+    runc = Sandbox(with_test_runtime(SandboxConfig(image="golang:1.27"))).command(["go", "version"], tmp_path)
+    assert runc[runc.index("--pids-limit") + 1] == "512" and not any(a.startswith("nproc=") for a in runc)
     mounts = value("--mount")
     assert f"type=bind,src={tmp_path},dst=/work,readonly" in mounts
     assert all("docker.sock" not in m for m in mounts)
