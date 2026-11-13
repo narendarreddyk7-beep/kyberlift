@@ -123,10 +123,8 @@ jobs:
           KYBERLIFT_TEST_SANDBOX_IMAGE: golang:1.27
 
   sandbox-gvisor:
-    # The same tests under gVisor, through the real runtime policy. Allowed to fail without
-    # failing the workflow until it has been seen to pass on this runner; read its result.
+    # The same tests under gVisor, through the real runtime policy. Required.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6

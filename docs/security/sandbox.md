@@ -14,12 +14,12 @@ sandbox cannot start, the run is `BLOCKED`; Kyberlift never falls back to runnin
 **Status.** The hardening below is exercised by `tests/integration/test_sandbox.py` with real
 containers, including tests in which the code under verification tries to reach the network, write
 outside its scratch space, read host secrets, run for ever, flood its output, exhaust memory and
-start hundreds of processes. CI runs them twice: under `runc` through a switch that only tests can
-reach (job `sandbox`), and under gVisor through the real policy (job `sandbox-gvisor`). The first
-gVisor run passed 35 of 36 and showed that the process limit was not enforced there; the limit was
-changed to `RLIMIT_NPROC` in response. Check the latest result of `sandbox-gvisor` before relying on
-it: that job is still allowed to fail without failing the workflow. Kata Containers is accepted by
-the policy but has never been run. Kyberlift has had no external security review.
+start hundreds of processes. CI runs all 36 on every push, twice: under gVisor through the real
+policy (job `sandbox-gvisor`, required) and under `runc` through a switch only tests can reach (job
+`sandbox`). Both passed on GitHub's Linux runners on 2026-11-13. The first gVisor run found one real
+gap, an unenforced process limit, which was fixed by setting `RLIMIT_NPROC`. What that does not
+cover: Kata Containers (accepted by the policy, never run), macOS hosts, downloads from the public
+Go proxy, and any attack the tests do not try. Kyberlift has had no external security review.
 
 ## What a command gets
 

@@ -81,8 +81,7 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   registration through the API, viewer sees only the granted repository, controls hidden).
 
 ## Remaining
-Beyond the MVP, in priority order: a first run of the sandbox under gVisor on a real host
-(docs/security/sandbox.md; so far only CI can show it); more recipes (TLS certificates and signatures need ML-DSA
+Beyond the MVP, in priority order: more recipes (TLS certificates and signatures need ML-DSA
 support in the ecosystem first); detection of types that cross files; other languages. Open security items: docs/security/security-review.md.
 
 ## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18, PostgreSQL 16)
@@ -120,7 +119,7 @@ support in the ecosystem first); detection of types that cross files; other lang
   via a test-only switch: gVisor could not be downloaded in the development workspace, so the
   real runtime policy is covered only by unit tests there and by the CI job `sandbox-gvisor`.
   First gVisor run in CI (2026-11-13): 35 of 36 passed; the process limit was not enforced and
-  was changed to RLIMIT_NPROC, which has not yet been seen to pass.
+  was changed to RLIMIT_NPROC; the next run passed 36 of 36 under gVisor. The job is now required.
   The download step was tested against a module proxy on disk, not proxy.golang.org. Not tried on
   macOS.
 - PostgreSQL: tested against a local PostgreSQL 16 server and in CI (opt-in test), not through
