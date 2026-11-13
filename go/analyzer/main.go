@@ -68,6 +68,12 @@ type options struct {
 	maxFiles    int
 }
 
+// sourceFile is a Go file that passed the walk's filters.
+type sourceFile struct {
+	rel string
+	src []byte
+}
+
 func scan(root string, opt options) (*Report, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -87,6 +93,7 @@ func scan(root string, opt options) (*Report, error) {
 		SkippedFiles: []SkippedFile{}, SkippedDirs: []SkippedFile{}, ParseErrors: []ParseError{},
 		Modules: []ModuleInfo{}, DebugDirectives: []DebugDirective{}, Findings: []Finding{},
 	}
+	var accepted []sourceFile
 	walkErr := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		rel, _ := filepath.Rel(abs, p)
 		rel = filepath.ToSlash(rel)
@@ -153,16 +160,30 @@ func scan(root string, opt options) (*Report, error) {
 			return nil
 		}
 		rep.FilesScanned++
-		res := analyzeSource(rel, src)
-		if res.ParseError != "" {
-			rep.ParseErrors = append(rep.ParseErrors, ParseError{FilePath: rel, Message: res.ParseError})
-		}
-		rep.Findings = append(rep.Findings, res.Findings...)
-		rep.DebugDirectives = append(rep.DebugDirectives, res.Directives...)
+		accepted = append(accepted, sourceFile{rel: rel, src: src})
 		return nil
 	})
 	if walkErr != nil {
 		return nil, walkErr
+	}
+	// Type facts are shared by the files of one package in one directory, so
+	// they are gathered from all accepted files before any file is analysed.
+	facts := map[string]*pkgFacts{}
+	keys := make([]string, len(accepted))
+	for i, sf := range accepted {
+		keys[i] = filepath.ToSlash(filepath.Dir(sf.rel)) + "\x00" + packageName(sf.src)
+		if facts[keys[i]] == nil {
+			facts[keys[i]] = newPkgFacts()
+		}
+		facts[keys[i]].addFile(sf.src)
+	}
+	for i, sf := range accepted {
+		res := analyzeInPackage(sf.rel, sf.src, facts[keys[i]])
+		if res.ParseError != "" {
+			rep.ParseErrors = append(rep.ParseErrors, ParseError{FilePath: sf.rel, Message: res.ParseError})
+		}
+		rep.Findings = append(rep.Findings, res.Findings...)
+		rep.DebugDirectives = append(rep.DebugDirectives, res.Directives...)
 	}
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		return rep.Findings[i].FilePath < rep.Findings[j].FilePath

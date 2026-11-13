@@ -111,3 +111,34 @@ def test_purpose_enum_contains_required_categories():
         "UNKNOWN",
     }
     assert required <= {p.value for p in CryptographicPurpose}
+
+
+def test_ssh_key_exchange_is_rated_from_the_list_it_names():
+    ctx = NO_CTX
+    classical = classify("go-ssh-kex", {"key_exchanges": ["curve25519-sha256"], "hybrid_listed": False}, ctx)
+    assert classical.risk_level is RiskLevel.HIGH and classical.quantum_relevance is QuantumRelevance.QUANTUM_VULNERABLE
+    hybrid = classify(
+        "go-ssh-kex",
+        {
+            "key_exchanges": ["mlkem768x25519-sha256", "curve25519-sha256"],
+            "hybrid_listed": True,
+            "classical_listed": True,
+        },
+        ctx,
+    )
+    assert hybrid.risk_level is RiskLevel.INFORMATIONAL
+    assert hybrid.quantum_relevance is QuantumRelevance.HYBRID_POST_QUANTUM and "classical" in hybrid.risk_rationale
+    unknown = classify("go-ssh-kex", {"key_exchanges_unresolved": True}, ctx)
+    assert unknown.risk_level is RiskLevel.UNKNOWN and unknown.quantum_relevance is QuantumRelevance.NOT_DETERMINED
+
+
+def test_new_rule_families_have_a_policy_and_do_not_overclaim():
+    ctx = NO_CTX
+    suite = classify("go-tls-cipher-suite", {}, ctx)
+    assert suite.risk_level is RiskLevel.HIGH and "TLS 1.3" in suite.recommended_next_step
+    assert "only if" in suite.explanation  # a referenced constant is not proof that it is negotiated
+    ssh_auth = classify("go-ssh-publickey-auth", {}, ctx)
+    assert ssh_auth.risk_level is RiskLevel.MEDIUM and ssh_auth.migration_status is MigrationStatus.NEEDS_CONTEXT
+    assert "ML-KEM" not in ssh_auth.recommended_next_step  # a KEM is not a replacement for a signature
+    for rule in ("go-nacl-box", "go-nacl-box-keygen"):
+        assert classify(rule, {}, ctx).risk_level is RiskLevel.HIGH

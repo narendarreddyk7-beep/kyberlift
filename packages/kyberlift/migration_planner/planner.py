@@ -105,6 +105,9 @@ def _affected(recipe: Recipe, f: Finding, scan: ScanResult) -> list[str]:
 
 def _candidates(f: Finding) -> list[Recipe]:
     rule = f.source_evidence.rule_id
+    if f.source_evidence.evidence_type == "AST_RETURN_VALUE":
+        # A group list returned by a helper is not in a tls.Config; no recipe edits it, so it goes to review.
+        return []
     return [r for r in load_recipes().values() if rule in r.applies_to_rules and f.language in r.supported_languages]
 
 

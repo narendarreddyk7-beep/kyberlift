@@ -89,6 +89,22 @@ var symbolRules = map[string]map[string]rule{
 		"ScalarMult":     {"go-x25519", "X25519", PurposeKeyEstablishment, "key-agreement"},
 		"ScalarBaseMult": {"go-x25519", "X25519", PurposeKeyEstablishment, "key-agreement"},
 	},
+	// NaCl box is X25519 key agreement followed by XSalsa20-Poly1305. The
+	// *AfterPrecomputation functions work on an already agreed key and are not listed.
+	"golang.org/x/crypto/nacl/box": {
+		"GenerateKey":   {"go-nacl-box-keygen", "X25519 (NaCl box)", PurposeKeyGeneration, "key-generation"},
+		"Precompute":    {"go-nacl-box", "X25519 (NaCl box)", PurposeKeyEstablishment, "key-agreement"},
+		"Seal":          {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "encrypt"},
+		"Open":          {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "decrypt"},
+		"SealAnonymous": {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "encrypt"},
+		"OpenAnonymous": {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "decrypt"},
+	},
+	// The signature algorithm of SSH public-key authentication is set by the
+	// key behind the Signer, which is not visible at the call.
+	"golang.org/x/crypto/ssh": {
+		"PublicKeys":         {"go-ssh-publickey-auth", "SSH public-key authentication (algorithm set by the key)", PurposeDigitalSignature, "authenticate"},
+		"PublicKeysCallback": {"go-ssh-publickey-auth", "SSH public-key authentication (algorithm set by the key)", PurposeDigitalSignature, "authenticate"},
+	},
 	"crypto/x509": {
 		"CreateCertificate":        {"go-x509-create", "X.509 (signature algorithm not statically determined)", PurposeCertificateUsage, "certificate-issuance"},
 		"CreateCertificateRequest": {"go-x509-create", "X.509 (signature algorithm not statically determined)", PurposeCertificateUsage, "certificate-request"},
@@ -210,6 +226,8 @@ var watchedImports = map[string]string{
 	"crypto/x509":                    "X.509",
 	"crypto/mlkem":                   "ML-KEM",
 	"golang.org/x/crypto/curve25519": "X25519",
+	"golang.org/x/crypto/nacl/box":   "X25519 (NaCl box)",
+	"golang.org/x/crypto/ssh":        "SSH",
 }
 
 func watchedAlgorithm(path string) (string, bool) {

@@ -111,13 +111,15 @@ the migration options for that finding:
 | Verifying a patch by really building and testing the code | Doing that on *your* repositories without extra setup — it needs the [sandbox](docs/security/sandbox.md) (Docker with gVisor), which is tested under gVisor in CI but has had no outside review |
 | CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests, and background jobs with live progress | Single sign-on, cancelling a running job |
 
-**Measured, not claimed.** 70 small labelled repositories, in three sets. Across all of them the
+**Measured, not claimed.** 84 small labelled repositories, in three sets. Across all of them the
 scanner raised **no false alarms** — when it reports cryptography, it is there.
 
-What it misses is published too. On a held-out set written specifically to defeat it (types that
-cross files, keys in slices, type aliases, generics, libraries with no rules), it finds **40%** of
-what a reviewer would mark. On the regression set of ordinary patterns it finds **100%**. Real code
-sits between the two. Every individual miss is named in
+What it misses is published too. On a held-out set written specifically to defeat it (type
+assertions, keys from channels, nested fields, types from another package, library fields with no
+rule), it finds **36%** of what a reviewer would mark. The set is replaced every time the scanner
+is improved against it; the previous one scored 40% when new, so the improvements close measured
+gaps without yet moving this number. On the regression set it finds **100%**. Real code sits
+between the two. Every individual miss is named in
 [`docs/benchmark.md`](docs/benchmark.md), and the test suite checks those numbers so they cannot
 drift from the code — including a test that fails if the held-out set ever stops finding
 weaknesses, so the measure cannot quietly turn into a victory lap.

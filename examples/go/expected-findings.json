@@ -264,6 +264,11 @@
       "findings": [
         {
           "file_path": "config.go",
+          "start_line": 11,
+          "rule_id": "go-tls-explicit-classical-groups"
+        },
+        {
+          "file_path": "config.go",
           "start_line": 17,
           "rule_id": "go-tls-unresolved-groups"
         }

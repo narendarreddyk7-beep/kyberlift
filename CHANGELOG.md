@@ -8,6 +8,10 @@
   or verification named by `result_kind` and `result_id`. The CLI is unaffected.
 
 ### Added
+- Detection: key types are now followed across the files of a package, through embedded structs,
+  type aliases, slices, maps and the results of local functions and methods. New rules for TLS 1.2
+  cipher suites, NaCl box and SSH (public-key authentication, explicit key exchange lists).
+  Held-out recall on a fresh probe set is 0.36 with no false alarms; see `docs/benchmark.md`.
 - Verification sandbox for repositories other than the bundled examples: gVisor or Kata runtime
   required, no network, read-only source, limits, dependencies fetched without the code. Off
   until `KYBERLIFT_SANDBOX_IMAGE` is set. `kyberlift sandbox check`, `kyberlift worker`.

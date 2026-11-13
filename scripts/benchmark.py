@@ -174,18 +174,24 @@ expression the scanner does not evaluate is the right answer, and is labelled as
 
 ### The three sets
 
-**held-out** (`tests/benchmark/held-out`) was written after the detection work described below and
-has never been used to change a rule. It is the only honest measure here — but it is a *probe*, not
-a sample of real code: every case was chosen because it looked likely to defeat the scanner
-(types that cross files, keys in slices and maps, type aliases, generics, embedded fields, and
-libraries with no rules at all). Its recall is therefore a lower bound, well below what the same
-scanner scores on ordinary code.
+**held-out** (`tests/benchmark/held-out`) is the current probe: written after the latest detection
+round, scored once, and never used to change a rule. It is the only honest measure here — but it is
+a *probe*, not a sample of real code: every case was chosen because it looked likely to defeat the
+scanner (type assertions, keys from channels, nested struct fields, types from another package,
+method values, and library fields with no rule). Its recall is therefore a lower bound, well below
+what the same scanner scores on ordinary code.
 
-**regression** (`tests/benchmark/cases`) was written as a held-out probe, and was held out until
-the scanner was improved against it in the detection round that added method and interface
-resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points and JWT signing methods. It
-closed every miss it had. Because the rules were then changed to fit it, it no longer measures
-anything new; it guards against regressions.
+The held-out set is replaced each round. The previous probe scored recall 0.40 when it was new; the
+scanner was then improved until it found everything in it, and it was moved to the regression set,
+as the probe before it had been. The current probe, below, again finds most of its cases missed. In other words, each
+round closes the gaps it measured and the next probe finds new ones: the number that describes this
+scanner on unfamiliar code is the held-out recall, not the regression score.
+
+**regression** (`tests/benchmark/cases`) holds the two earlier probes. The rules were changed to
+fit them (method and interface resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points,
+JWT signing methods; then types shared across the files of a package, embedded fields, aliases,
+keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH), so it
+no longer measures anything new; it guards against regressions.
 
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.

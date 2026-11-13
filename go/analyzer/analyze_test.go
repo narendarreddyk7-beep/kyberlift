@@ -122,6 +122,92 @@ var c = other.Config{CurvePreferences: nil}`, ""},
 		{"circl mldsa", `package p
 import "github.com/cloudflare/circl/sign/mldsa/mldsa65"
 func f() { mldsa65.GenerateKey(nil) }`, "go-circl-mldsa"},
+		{"key held in a map", `package p
+import "crypto/ed25519"
+func f(m map[string]ed25519.PrivateKey) { k := m["a"]; k.Sign(nil, nil, nil) }`, "go-ed25519-sign"},
+		{"key from a map with comma-ok", `package p
+import "crypto/rsa"
+func f(m map[string]*rsa.PrivateKey) { if k, ok := m["a"]; ok { k.Sign(nil, nil, nil) } }`, "go-rsa-sign"},
+		{"key ranged over a slice", `package p
+import "crypto/rsa"
+func f(ks []*rsa.PrivateKey) { for _, k := range ks { k.Sign(nil, nil, nil) } }`, "go-rsa-sign"},
+		{"the range index is not the key", `package p
+import "crypto/rsa"
+type idx int
+func (idx) Sign(a, b, c any) {}
+func f(ks map[idx]*rsa.PrivateKey) { for i := range ks { i.Sign(nil, nil, nil) } }`, "go-import-only"},
+		{"indexed directly", `package p
+import "crypto/ecdsa"
+func f(ks []*ecdsa.PrivateKey) { ks[0].Sign(nil, nil, nil) }`, "go-ecdsa-sign"},
+		{"type alias of a key type", `package p
+import "crypto/rsa"
+type K = *rsa.PrivateKey
+func f(k K) { k.Sign(nil, nil, nil) }`, "go-rsa-sign"},
+		{"a defined type is not an alias and has no key methods", `package p
+import "crypto/rsa"
+type K rsa.PrivateKey
+func (K) Sign(a, b, c any) {}
+func f(k K) { k.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"result of a function in this package", `package p
+import "crypto/ecdsa"
+func load() *ecdsa.PrivateKey { return nil }
+func f() { load().Sign(nil, nil, nil) }`, "go-ecdsa-sign"},
+		{"second result of a local function is not the key", `package p
+import "crypto/ecdsa"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+func load() (*ecdsa.PrivateKey, other) { return nil, other{} }
+func f() { _, o := load(); o.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"a local variable shadows the package function", `package p
+import "crypto/ecdsa"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+func load() *ecdsa.PrivateKey { return nil }
+func f() { load := func() other { return other{} }; load().Sign(nil, nil, nil) }`, "go-import-only"},
+		{"result of a method in this package", `package p
+import "crypto/rsa"
+type V struct{}
+func (V) key() *rsa.PrivateKey { return nil }
+func f(v V) { v.key().Sign(nil, nil, nil) }`, "go-rsa-sign"},
+		{"field promoted from an embedded struct", `package p
+import "crypto/ecdsa"
+type base struct{ key *ecdsa.PrivateKey }
+type S struct{ base }
+func (s S) f() { s.key.Sign(nil, nil, nil) }`, "go-ecdsa-sign"},
+		{"ambiguous promoted field resolves to nothing", `package p
+import ("crypto/ecdsa"; "crypto/rsa")
+type a struct{ key *ecdsa.PrivateKey }
+type b struct{ key *rsa.PrivateKey }
+type S struct{ a; b }
+func (s S) f() { s.key.Sign(nil, nil, nil) }`, "go-import-only,go-import-only"},
+		{"field of a struct parameter", `package p
+import "crypto/rsa"
+type V struct{ k *rsa.PrivateKey }
+func f(v *V) { v.k.Sign(nil, nil, nil) }`, "go-rsa-sign"},
+		{"curve list returned by a helper", `package p
+import "crypto/tls"
+func groups() []tls.CurveID { return []tls.CurveID{tls.CurveP256} }`, "go-tls-explicit-classical-groups"},
+		{"curve list in a closure is not the helper's result", `package p
+import "crypto/tls"
+func groups() []tls.CurveID { _ = func() []tls.CurveID { return []tls.CurveID{tls.CurveP256} }; return nil }`, "go-import-only"},
+		{"tls 1.2 cipher suites", `package p
+import "crypto/tls"
+var s = []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_RSA_WITH_AES_128_GCM_SHA256}`, "go-tls-cipher-suite,go-tls-cipher-suite"},
+		{"tls 1.3 cipher suites name no key exchange", `package p
+import "crypto/tls"
+var s = []uint16{tls.TLS_AES_128_GCM_SHA256, tls.TLS_CHACHA20_POLY1305_SHA256}`, "go-import-only"},
+		{"nacl box", `package p
+import "golang.org/x/crypto/nacl/box"
+func f() { box.GenerateKey(nil); box.Seal(nil, nil, nil, nil, nil); box.SealAfterPrecomputation(nil, nil, nil, nil) }`, "go-nacl-box-keygen,go-nacl-box"},
+		{"ssh public key auth and explicit kex", `package p
+import "golang.org/x/crypto/ssh"
+func f(s ssh.Signer) { _ = ssh.ClientConfig{Auth: []ssh.AuthMethod{ssh.PublicKeys(s)}, Config: ssh.Config{KeyExchanges: []string{"curve25519-sha256"}}} }`, "go-ssh-publickey-auth,go-ssh-kex"},
+		{"ssh config without a kex list is not reported", `package p
+import "golang.org/x/crypto/ssh"
+func f() { _ = ssh.ClientConfig{User: "u", Auth: []ssh.AuthMethod{ssh.Password("x")}} }`, "go-import-only"},
+		{"a KeyExchanges field of an unrelated type", `package p
+import "example.test/other"
+var c = other.Config{KeyExchanges: []string{"curve25519-sha256"}}`, ""},
 		{"versioned import path default name", `package p
 import "example.test/lib/v2"
 func f() { lib.Do() }`, ""},
@@ -431,5 +517,54 @@ func TestGeneratedHarnessFilesAreSkippedOnlyWhenTheyAreKyberliftTestFiles(t *tes
 	if rep.FilesScanned != 2 || len(rep.Findings) != 2 || len(rep.SkippedFiles) != 1 ||
 		rep.SkippedFiles[0].Reason != "test harness generated by Kyberlift" {
 		t.Fatalf("scanned=%d findings=%d skipped=%+v", rep.FilesScanned, len(rep.Findings), rep.SkippedFiles)
+	}
+}
+
+func TestSSHKeyExchangeAttributes(t *testing.T) {
+	src := func(v string) []byte {
+		return []byte("package p\nimport \"golang.org/x/crypto/ssh\"\nvar names []string\nvar c = ssh.Config{KeyExchanges: " + v + "}\n")
+	}
+	hybrid := analyzeSource("x.go", src(`[]string{"mlkem768x25519-sha256", "curve25519-sha256"}`)).Findings[0]
+	if hybrid.Attributes["hybrid_listed"] != true || hybrid.Attributes["classical_listed"] != true || hybrid.Confidence != "HIGH" {
+		t.Fatalf("hybrid list: %+v", hybrid.Attributes)
+	}
+	classical := analyzeSource("x.go", src(`[]string{"ecdh-sha2-nistp256"}`)).Findings[0]
+	if classical.Attributes["hybrid_listed"] != false {
+		t.Fatalf("classical list: %+v", classical.Attributes)
+	}
+	dynamic := analyzeSource("x.go", src("names")).Findings[0]
+	if dynamic.Attributes["key_exchanges_unresolved"] != true || dynamic.Confidence != "LOW" {
+		t.Fatalf("dynamic list: %+v %s", dynamic.Attributes, dynamic.Confidence)
+	}
+}
+
+func TestTypesDeclaredInAnotherFileOfThePackage(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, src string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app/keys.go", "package app\nimport r \"crypto/rsa\"\ntype Vault struct{ signing *r.PrivateKey }\n")
+	write("app/sign.go", "package app\nfunc (v Vault) Sign(d []byte) { v.signing.Sign(nil, d, nil) }\n")
+	// Same struct name in another directory, with a field that is not a key: facts must not leak across.
+	write("other/keys.go", "package other\ntype local struct{}\nfunc (local) Sign(a, b, c any) {}\ntype Vault struct{ signing local }\n")
+	write("other/sign.go", "package other\nfunc (v Vault) Sign(d []byte) { v.signing.Sign(nil, d, nil) }\n")
+	rep, err := scan(dir, options{maxFileSize: 1 << 20, maxFiles: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rep.Findings {
+		if f.RuleID != "go-import-only" {
+			got = append(got, f.FilePath+":"+f.RuleID)
+		}
+	}
+	if strings.Join(got, ",") != "app/sign.go:go-rsa-sign" {
+		t.Fatalf("findings = %v", got)
 	}
 }

@@ -72,7 +72,7 @@ func rewriteTLSGroups(rel string, src []byte, line, column int) (res RewriteResu
 	if err != nil {
 		return refused("file does not parse: %s", firstLine(err.Error()))
 	}
-	c := newFileCtx(fset, rel, src, f, false)
+	c := newFileCtx(fset, rel, src, f, false, newPkgFacts())
 
 	at := func(n ast.Node) bool {
 		p := fset.Position(n.Pos())

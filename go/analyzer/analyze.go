@@ -96,13 +96,14 @@ type fileCtx struct {
 	curveVars map[*ast.Object]*ast.CompositeLit // var x = []tls.CurveID{...}
 
 	// Syntactic types of cryptographic key values (types.go).
-	symType   map[*ast.Object]cryptoType
-	fieldType map[string]map[string]cryptoType // struct type -> field -> key type
-	recvType  map[*ast.Object]string           // method receiver -> struct type name
-	dotPaths  []string                         // dot-imported paths, in source order
+	symType  map[*ast.Object]cryptoType
+	symElem  map[*ast.Object]cryptoType // slice, array or map variable -> key type it holds
+	recvType map[*ast.Object]string     // variable of a struct type of this package -> struct name
+	facts    *pkgFacts                  // structs, aliases and function results of the whole package
+	dotPaths []string                   // dot-imported paths, in source order
 }
 
-func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partial bool) *fileCtx {
+func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partial bool, facts *pkgFacts) *fileCtx {
 	c := &fileCtx{
 		fset: fset, rel: rel, src: src, lines: strings.Split(string(src), "\n"), file: f, partial: partial,
 		imports: map[string]string{}, hasPath: map[string]bool{}, usedPath: map[string]bool{},
@@ -111,29 +112,10 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 		litBind: map[*ast.CompositeLit]litBinding{}, objLits: map[*ast.Object][]*ast.CompositeLit{},
 		objBinds: map[*ast.Object]int{}, fieldSets: map[*ast.Object][]fieldSet{},
 		pkgVars: map[*ast.CompositeLit]pkgVar{}, curveVars: map[*ast.Object]*ast.CompositeLit{},
-		symType: map[*ast.Object]cryptoType{}, fieldType: map[string]map[string]cryptoType{},
-		recvType: map[*ast.Object]string{},
+		symType: map[*ast.Object]cryptoType{}, symElem: map[*ast.Object]cryptoType{},
+		recvType: map[*ast.Object]string{}, facts: facts,
 	}
-	for _, spec := range f.Imports {
-		if spec.Path == nil {
-			continue
-		}
-		p, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || p == "" {
-			continue
-		}
-		c.hasPath[p] = true
-		name := defaultImportName(p)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		if name == "." {
-			c.dotPaths = append(c.dotPaths, p)
-		}
-		if name != "_" && name != "." {
-			c.imports[name] = p
-		}
-	}
+	c.imports, c.hasPath, c.dotPaths = importsOf(f)
 	c.index()
 	c.indexTypes()
 	return c
@@ -142,7 +124,14 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 // analyzeSource parses one Go file and returns raw findings. It never
 // panics on malformed input: syntax errors are reported and whatever AST
 // the parser recovered is still analysed (flagged partial_parse).
-func analyzeSource(rel string, src []byte) (res fileResult) {
+func analyzeSource(rel string, src []byte) fileResult {
+	facts := newPkgFacts()
+	facts.addFile(src)
+	return analyzeInPackage(rel, src, facts)
+}
+
+// analyzeInPackage analyses one file with the type facts of its whole package.
+func analyzeInPackage(rel string, src []byte, facts *pkgFacts) (res fileResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			res.ParseError = fmt.Sprintf("internal analyzer error: %v", r)
@@ -156,7 +145,7 @@ func analyzeSource(rel string, src []byte) (res fileResult) {
 	if f == nil {
 		return res
 	}
-	c := newFileCtx(fset, rel, src, f, err != nil)
+	c := newFileCtx(fset, rel, src, f, err != nil, facts)
 
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
@@ -168,6 +157,8 @@ func analyzeSource(rel string, src []byte) (res fileResult) {
 			c.visitCompositeLit(x)
 		case *ast.AssignStmt:
 			c.visitAssign(x)
+		case *ast.FuncDecl:
+			c.visitCurveHelper(x)
 		}
 		return true
 	})
@@ -420,7 +411,7 @@ func (c *fileCtx) visitCall(call *ast.CallExpr) {
 		if r, ok := methodOps[t][sel.Sel.Name]; ok {
 			c.handled[sel] = true
 			c.emitSymbol(call, t.Path, t.Name+"."+sel.Sel.Name, r, KindConfirmedCall, "AST_METHOD_CALL", "HIGH",
-				[]string{fmt.Sprintf("Receiver type %s.%s is declared in this file; the method is resolved from it, not from the method name alone.", t.Path, t.Name)})
+				[]string{fmt.Sprintf("Receiver type %s.%s is read from a declaration in this package; the method is resolved from it, not from the method name alone.", t.Path, t.Name)})
 			return
 		}
 	}
@@ -462,6 +453,12 @@ func (c *fileCtx) visitSelector(sel *ast.SelectorExpr) {
 	c.usedPath[pkg] = true
 	if c.handled[sel] {
 		return
+	}
+	if pkg == "crypto/tls" {
+		if kex, auth, ok := tls12Suite(sel.Sel.Name); ok {
+			c.emitCipherSuite(sel, kex, auth)
+			return
+		}
 	}
 	if isJWTLibrary(pkg) {
 		if r, ok := jwtSigningMethods[sel.Sel.Name]; ok {
@@ -687,6 +684,10 @@ func (c *fileCtx) runsAfter(a, b ast.Stmt) bool {
 }
 
 func (c *fileCtx) visitCompositeLit(lit *ast.CompositeLit) {
+	if lit.Type != nil && c.isSSHConfig(lit.Type) {
+		c.visitSSHConfig(lit)
+		return
+	}
 	if lit.Type == nil || !c.isTLSType(lit.Type, "Config") {
 		return
 	}
@@ -1045,4 +1046,151 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// ---- group lists returned from a helper function ----
+
+// visitCurveHelper reports a []tls.CurveID literal returned by a function whose
+// only result is []tls.CurveID. The list is not tied to a tls.Config here, so
+// the finding is MEDIUM confidence and no recipe edits it.
+func (c *fileCtx) visitCurveHelper(fd *ast.FuncDecl) {
+	if fd.Body == nil || fd.Type.Results == nil || len(fd.Type.Results.List) != 1 {
+		return
+	}
+	res := fd.Type.Results.List[0]
+	arr, ok := res.Type.(*ast.ArrayType)
+	if !ok || arr.Len != nil || len(res.Names) > 1 || !c.isTLSType(arr.Elt, "CurveID") {
+		return
+	}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			if len(x.Results) != 1 {
+				return true
+			}
+			if lit, ok := c.curveListLit(x.Results[0]); ok {
+				c.classifyGroups(lit, lit, "AST_RETURN_VALUE", "MEDIUM", map[string]any{"returned_from_function": fd.Name.Name})
+			}
+		}
+		return true
+	})
+}
+
+// ---- TLS 1.2 cipher suites ----
+
+// tls12Suite splits the name of a TLS 1.0-1.2 cipher suite constant into its
+// key exchange and authentication algorithms. TLS 1.3 suites (TLS_AES_...,
+// TLS_CHACHA20_...) name neither and are not matched.
+func tls12Suite(name string) (kex, auth string, ok bool) {
+	switch {
+	case strings.HasPrefix(name, "TLS_ECDHE_RSA_WITH_"):
+		return "ECDHE", "RSA", true
+	case strings.HasPrefix(name, "TLS_ECDHE_ECDSA_WITH_"):
+		return "ECDHE", "ECDSA", true
+	case strings.HasPrefix(name, "TLS_RSA_WITH_"):
+		return "RSA key transport", "RSA", true
+	}
+	return "", "", false
+}
+
+func (c *fileCtx) emitCipherSuite(sel *ast.SelectorExpr, kex, auth string) {
+	start, end := c.fset.Position(sel.Pos()), c.fset.Position(sel.End())
+	c.hitPath["crypto/tls"] = true
+	c.out = append(c.out, Finding{
+		RuleID: "go-tls-cipher-suite", FilePath: c.rel,
+		StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
+		Algorithm: "TLS 1.2 cipher suite " + sel.Sel.Name, Purpose: PurposeTLSConfiguration, Library: "crypto/tls",
+		Symbol: "crypto/tls." + sel.Sel.Name, Operation: "cipher-suite-selection",
+		DetectionKind: KindAPIReference, EvidenceType: "AST_SELECTOR",
+		Snippet: c.snippet(start.Line, end.Line), Confidence: "MEDIUM",
+		Attributes: map[string]any{"cipher_suite": sel.Sel.Name, "key_exchange": kex, "authentication": auth},
+		Assumptions: []string{
+			"The constant is referenced here; whether it ends up in a CipherSuites list that is used is not determined.",
+			"These suites apply only when TLS 1.2 or older is negotiated; TLS 1.3 ignores CipherSuites.",
+		},
+	})
+}
+
+// ---- golang.org/x/crypto/ssh ----
+
+const sshPath = "golang.org/x/crypto/ssh"
+
+func (c *fileCtx) isSSHConfig(e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := c.pkgOf(sel.X)
+	return ok && pkg == sshPath && (sel.Sel.Name == "Config" || sel.Sel.Name == "ClientConfig" || sel.Sel.Name == "ServerConfig")
+}
+
+// visitSSHConfig reports an explicit KeyExchanges list in an ssh.Config,
+// ssh.ClientConfig or ssh.ServerConfig literal. A configuration without the
+// field uses the library's defaults, which depend on the library version and
+// are not reported.
+func (c *fileCtx) visitSSHConfig(lit *ast.CompositeLit) {
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok || key.Name != "KeyExchanges" {
+			continue
+		}
+		attrs := map[string]any{}
+		conf := "HIGH"
+		alg := "SSH key exchange (algorithms not statically resolved)"
+		var names []string
+		resolved := false
+		if list, ok := unparen(kv.Value).(*ast.CompositeLit); ok {
+			resolved = true
+			for _, e := range list.Elts {
+				bl, ok := e.(*ast.BasicLit)
+				if !ok || bl.Kind != token.STRING {
+					resolved = false
+					break
+				}
+				v, err := strconv.Unquote(bl.Value)
+				if err != nil {
+					resolved = false
+					break
+				}
+				names = append(names, v)
+			}
+		}
+		if resolved && len(names) > 0 {
+			pq := false
+			classical := false
+			for _, n := range names {
+				if strings.Contains(n, "mlkem") || strings.Contains(n, "sntrup") {
+					pq = true
+				} else {
+					classical = true
+				}
+			}
+			attrs["key_exchanges"] = names
+			attrs["hybrid_listed"] = pq
+			attrs["classical_listed"] = classical
+			alg = "SSH key exchange: " + strings.Join(names, ", ")
+		} else {
+			attrs["key_exchanges_unresolved"] = true
+			attrs["key_exchanges_expr"] = c.exprText(kv.Value)
+			conf = "LOW"
+		}
+		start, end := c.fset.Position(kv.Pos()), c.fset.Position(kv.End())
+		c.hitPath[sshPath] = true
+		c.out = append(c.out, Finding{
+			RuleID: "go-ssh-kex", FilePath: c.rel,
+			StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
+			Algorithm: alg, Purpose: PurposeKeyEstablishment, Library: sshPath,
+			Symbol: sshPath + ".Config.KeyExchanges", Operation: "key-exchange-selection",
+			DetectionKind: KindConfiguration, EvidenceType: "AST_COMPOSITE_LITERAL",
+			Snippet: c.snippet(start.Line, end.Line), Confidence: conf,
+			Attributes:  attrs,
+			Assumptions: []string{"The algorithm actually negotiated also depends on what the remote peer offers."},
+		})
+	}
 }

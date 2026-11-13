@@ -197,6 +197,47 @@ _STATIC["go-dsa-sign"] = Classification(
     f"({FIPS204_205}); Ed25519 is a classical interim improvement. Expert review required.",
 )
 _STATIC["go-mlkem-method"] = _STATIC["go-mlkem"]
+_STATIC["go-nacl-box-keygen"] = Classification(
+    QV,
+    RiskLevel.HIGH,
+    "NaCl box keys are X25519 keys used for key agreement: messages recorded now can be decrypted "
+    "later once the agreement is broken (harvest now, decrypt later).",
+    "An X25519 key pair for NaCl box (X25519 + XSalsa20-Poly1305) is generated.",
+    "NaCl box has no post-quantum variant. Replacing it means changing the message format: " + _KEX_NEXT,
+)
+_STATIC["go-nacl-box"] = Classification(
+    QV,
+    RiskLevel.HIGH,
+    "NaCl box agrees its key with X25519, which Shor's algorithm would break; the symmetric part "
+    "(XSalsa20-Poly1305) is not the weak point. Recorded messages are exposed to harvest-now-decrypt-later.",
+    "NaCl box (X25519 + XSalsa20-Poly1305) is used to encrypt, decrypt or agree a key.",
+    "NaCl box has no post-quantum variant. Replacing it means changing the message format: " + _KEX_NEXT,
+)
+_STATIC["go-ssh-publickey-auth"] = Classification(
+    QV,
+    RiskLevel.MEDIUM,
+    "SSH public-key authentication signs with the user's key. Every key type golang.org/x/crypto/ssh "
+    "supports (RSA, ECDSA, Ed25519) is classical; the scanner cannot see which one is loaded. Forgery "
+    "needs a quantum computer at the time of the login, so earlier sessions are not exposed by this.",
+    "SSH public-key authentication is configured.",
+    "Inventory the SSH keys in use. No post-quantum SSH signature algorithm is standardised yet, so "
+    "there is nothing to migrate to today; track OpenSSH and x/crypto/ssh. The session's key exchange "
+    "is a separate, more urgent question.",
+    MigrationStatus.NEEDS_CONTEXT,
+)
+_STATIC["go-tls-cipher-suite"] = Classification(
+    QV,
+    RiskLevel.HIGH,
+    "A TLS 1.2 cipher suite names a classical key exchange (ECDHE or RSA key transport). TLS 1.2 has no "
+    "post-quantum key exchange at all, so any session negotiated with it is exposed to "
+    "harvest-now-decrypt-later. RSA key transport suites additionally lack forward secrecy.",
+    "A TLS 1.0-1.2 cipher suite constant is referenced. It matters only if it reaches a CipherSuites "
+    "list and a peer negotiates TLS 1.2 or older; TLS 1.3 ignores that list.",
+    "Check whether TLS 1.2 is still needed for your peers. Hybrid post-quantum key exchange "
+    "(X25519MLKEM768) exists only in TLS 1.3, so the remedy is allowing and preferring TLS 1.3, not "
+    "another TLS 1.2 suite. No automated recipe; expert review required.",
+    MigrationStatus.NEEDS_CONTEXT,
+)
 _STATIC["go-circl-mlkem"] = Classification(
     QuantumRelevance.POST_QUANTUM,
     RiskLevel.INFORMATIONAL,
@@ -314,7 +355,50 @@ def _classify_tls_defaults(attrs: dict[str, Any], ctx: ModuleContext) -> Classif
     )
 
 
+def _classify_ssh_kex(attrs: dict[str, Any]) -> Classification:
+    peer = "The algorithm actually negotiated also depends on the remote peer."
+    if attrs.get("key_exchanges_unresolved"):
+        return Classification(
+            QuantumRelevance.NOT_DETERMINED,
+            RiskLevel.UNKNOWN,
+            "The SSH key exchange list is set from an expression the scanner does not evaluate.",
+            "An SSH configuration sets KeyExchanges, but the algorithms could not be read from the source.",
+            "Find where the list is built and check whether it contains a hybrid post-quantum algorithm "
+            "(mlkem768x25519-sha256). " + peer,
+            MigrationStatus.NEEDS_CONTEXT,
+        )
+    names = ", ".join(attrs.get("key_exchanges", []))
+    if attrs.get("hybrid_listed"):
+        return Classification(
+            QuantumRelevance.HYBRID_POST_QUANTUM,
+            RiskLevel.INFORMATIONAL,
+            f"The SSH key exchange list includes a hybrid post-quantum algorithm ({names})"
+            + (
+                "; classical algorithms are listed too, so a peer without support still negotiates one. "
+                if attrs.get("classical_listed")
+                else ". "
+            )
+            + peer,
+            "An SSH configuration explicitly lists a hybrid post-quantum key exchange algorithm.",
+            "Confirm against your real peers that the hybrid algorithm is the one negotiated.",
+            MigrationStatus.NOT_APPLICABLE,
+        )
+    return Classification(
+        QV,
+        RiskLevel.HIGH,
+        f"KeyExchanges is set explicitly to classical algorithms only ({names}). An explicit list "
+        "replaces the library defaults, so no hybrid post-quantum algorithm is offered and recorded "
+        "sessions are exposed to harvest-now-decrypt-later.",
+        "An SSH configuration restricts key exchange to classical algorithms.",
+        "Review why the list is pinned. If your golang.org/x/crypto version and your peers support it, "
+        "add mlkem768x25519-sha256 ahead of the classical algorithms and test against real peers. "
+        "No automated recipe; expert review required. " + peer,
+    )
+
+
 def classify(rule_id: str, attrs: dict[str, Any], ctx: ModuleContext) -> Classification:
+    if rule_id == "go-ssh-kex":
+        return _classify_ssh_kex(attrs)
     if rule_id == "go-tls-default-groups":
         return _classify_tls_defaults(attrs, ctx)
     if rule_id == "go-tls-explicit-classical-groups":

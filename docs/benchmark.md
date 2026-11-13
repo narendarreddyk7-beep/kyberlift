@@ -7,7 +7,7 @@ counts below no longer match the scanner.
 
 Each repository is a small Go module with `// want: rule-id` comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
-label. `go-import-only` notes are informational and left out of the scores (6 such notes in the
+label. `go-import-only` notes are informational and left out of the scores (9 such notes in the
 held-out set).
 
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
@@ -15,18 +15,24 @@ expression the scanner does not evaluate is the right answer, and is labelled as
 
 ### The three sets
 
-**held-out** (`tests/benchmark/held-out`) was written after the detection work described below and
-has never been used to change a rule. It is the only honest measure here — but it is a *probe*, not
-a sample of real code: every case was chosen because it looked likely to defeat the scanner
-(types that cross files, keys in slices and maps, type aliases, generics, embedded fields, and
-libraries with no rules at all). Its recall is therefore a lower bound, well below what the same
-scanner scores on ordinary code.
+**held-out** (`tests/benchmark/held-out`) is the current probe: written after the latest detection
+round, scored once, and never used to change a rule. It is the only honest measure here — but it is
+a *probe*, not a sample of real code: every case was chosen because it looked likely to defeat the
+scanner (type assertions, keys from channels, nested struct fields, types from another package,
+method values, and library fields with no rule). Its recall is therefore a lower bound, well below
+what the same scanner scores on ordinary code.
 
-**regression** (`tests/benchmark/cases`) was written as a held-out probe, and was held out until
-the scanner was improved against it in the detection round that added method and interface
-resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points and JWT signing methods. It
-closed every miss it had. Because the rules were then changed to fit it, it no longer measures
-anything new; it guards against regressions.
+The held-out set is replaced each round. The previous probe scored recall 0.40 when it was new; the
+scanner was then improved until it found everything in it, and it was moved to the regression set,
+as the probe before it had been. The current probe, below, again finds most of its cases missed. In other words, each
+round closes the gaps it measured and the next probe finds new ones: the number that describes this
+scanner on unfamiliar code is the held-out recall, not the regression score.
+
+**regression** (`tests/benchmark/cases`) holds the two earlier probes. The rules were changed to
+fit them (method and interface resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points,
+JWT signing methods; then types shared across the files of a package, embedded fields, aliases,
+keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH), so it
+no longer measures anything new; it guards against regressions.
 
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
@@ -39,43 +45,36 @@ independent reviewer; the repositories are small and synthetic; every case is Go
 <!-- counts:begin -->
 | Set | Repositories | Labelled findings | True positives | False positives | False negatives | Precision | Recall |
 |---|---|---|---|---|---|---|---|
-| held-out | 14 | 20 | 8 | 0 | 12 | 1.00 | 0.40 |
-| regression | 36 | 46 | 46 | 0 | 0 | 1.00 | 1.00 |
-| fixtures | 20 | 39 | 39 | 0 | 0 | 1.00 | 1.00 |
+| held-out | 14 | 14 | 5 | 0 | 9 | 1.00 | 0.36 |
+| regression | 50 | 66 | 66 | 0 | 0 | 1.00 | 1.00 |
+| fixtures | 20 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
 
 ### Held-out set, by rule
 
 | Rule | TP | FP | FN |
 |---|---|---|---|
-| `go-ecdsa-keygen` | 1 | 0 | 0 |
-| `go-ecdsa-sign` | 1 | 0 | 2 |
+| `go-ecdh-agree` | 1 | 0 | 0 |
+| `go-ecdh-curve` | 1 | 0 | 0 |
+| `go-ecdsa-sign` | 0 | 0 | 2 |
 | `go-ed25519-sign` | 0 | 0 | 1 |
-| `go-elliptic-curve` | 1 | 0 | 0 |
-| `go-nacl-box-keygen` | 0 | 0 | 1 |
+| `go-nacl-sign` | 0 | 0 | 1 |
 | `go-rsa-keygen` | 1 | 0 | 0 |
 | `go-rsa-sign` | 1 | 0 | 3 |
+| `go-ssh-hostkey-algorithms` | 0 | 0 | 1 |
 | `go-ssh-kex` | 0 | 0 | 1 |
-| `go-ssh-publickey-auth` | 0 | 0 | 1 |
-| `go-tls-cipher-suite` | 0 | 0 | 2 |
-| `go-tls-default-groups` | 1 | 0 | 0 |
-| `go-tls-explicit-classical-groups` | 0 | 0 | 1 |
-| `go-tls-explicit-pq-groups` | 1 | 0 | 0 |
-| `go-tls-unresolved-groups` | 1 | 0 | 0 |
+| `go-tls-explicit-classical-groups` | 1 | 0 | 0 |
 
 ### Held-out set, every miss and every false alarm
 
-- missed `go-ecdsa-sign` in `embedded-struct-field/embed.go:15`
-- missed `go-ed25519-sign` in `key-in-a-map/store.go:10`
-- missed `go-rsa-sign` in `key-in-a-slice/batch.go:10`
-- missed `go-nacl-box-keygen` in `nacl-box/seal.go:9`
-- missed `go-ssh-publickey-auth` in `ssh-library/client.go:11`
-- missed `go-ssh-kex` in `ssh-library/client.go:13`
-- missed `go-tls-cipher-suite` in `tls-cipher-suites-12/legacy.go:11`
-- missed `go-tls-cipher-suite` in `tls-cipher-suites-12/legacy.go:12`
-- missed `go-tls-explicit-classical-groups` in `tls-config-from-helper/server.go:6`
-- missed `go-rsa-sign` in `type-alias/alias.go:11`
-- missed `go-ecdsa-sign` in `type-from-local-function/sign.go:13`
-- missed `go-rsa-sign` in `type-in-another-file/signer.go:6`
+- missed `go-ed25519-sign` in `key-from-channel/worker.go:10`
+- missed `go-rsa-sign` in `key-from-x509-parse/load.go:15`
+- missed `go-ecdsa-sign` in `method-value/bound.go:11`
+- missed `go-nacl-sign` in `nacl-sign/signed.go:7`
+- missed `go-ecdsa-sign` in `nested-struct-field/nested.go:16`
+- missed `go-ssh-hostkey-algorithms` in `ssh-hostkey-algorithms/hostkeys.go:10`
+- missed `go-ssh-kex` in `ssh-kex-assigned/server.go:8`
+- missed `go-rsa-sign` in `type-assertion/unwrap.go:11`
+- missed `go-rsa-sign` in `type-in-another-package/app/sign.go:10`
 <!-- counts:end -->
 
 ## Duration
@@ -85,6 +84,6 @@ between machines and runs, so `--check` ignores it).
 
 | Set | Total | Median | Slowest |
 |---|---|---|---|
-| held-out | 0.02 s | 2 ms | 2 ms |
-| regression | 0.06 s | 2 ms | 3 ms |
-| fixtures | 0.03 s | 2 ms | 2 ms |
+| held-out | 0.03 s | 2 ms | 3 ms |
+| regression | 0.12 s | 2 ms | 5 ms |
+| fixtures | 0.05 s | 3 ms | 3 ms |

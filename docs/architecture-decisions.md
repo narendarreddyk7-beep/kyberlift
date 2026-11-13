@@ -299,9 +299,8 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   the documented result types of constructors. A value whose type is not written down is simply
   not tracked, and the allowlist of key types means an unknown type can never produce a finding.
   This is why a local `Sign` method on an unrelated type is not reported.
-* Accepted cost: types that cross files, keys in slices or maps, type aliases, generics and
-  embedded fields are missed. These are listed as misses in `docs/benchmark.md` rather than
-  hidden.
+* Accepted cost at the time: types that cross files, keys in slices or maps, type aliases,
+  generics and embedded fields were missed (see ADR-026 for what changed).
 * Dot imports are resolved against the file's dot-imported paths, at MEDIUM confidence, and never
   for a name the file declares itself.
 * A correct "I cannot evaluate this expression" (`go-tls-unresolved-groups`) counts as a true
@@ -346,3 +345,30 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   separately; job recovery is per worker name so one process cannot fail another's running jobs.
 * Not done: Firecracker, per-user quotas, private modules, cgo.
 
+
+## ADR-026 — Package-wide type facts and three more rule families (second detection round)
+* Still no `go/types`, for the reason in ADR-023. Instead, facts written at package level (struct
+  fields, embedded structs, type aliases, declared function and method results) are gathered from
+  every file of a package in one directory before any file is analysed. Each file is read with its
+  own imports. Facts never cross directories, so a type from another package is still not resolved.
+* The scan therefore keeps the accepted sources in memory between the two passes, bounded by the
+  existing file-count and file-size limits.
+* Also tracked: the element type of a slice, array or map (indexing and `range`), fields promoted
+  from embedded structs (shallowest wins, ambiguity resolves to nothing, as in Go), and variables
+  of a struct type of the package, not only method receivers.
+* Shadowing is respected: a local variable named like a package function, or a defined type
+  (`type K rsa.PrivateKey`, which has none of the key's methods), is not resolved.
+* A `[]tls.CurveID` literal returned by a helper is reported at MEDIUM confidence with evidence
+  type `AST_RETURN_VALUE`; the TLS recipe refuses it, because the list is not in a `tls.Config`.
+  This changed one fixture label (`tls-dynamic-groups`), where the scanner now reports a
+  classical-only list that the fixture had not labelled.
+* New rules: TLS 1.2 cipher suite constants (TLS 1.3 suites name no key exchange and are not
+  matched), NaCl box, and `x/crypto/ssh` public-key authentication and explicit `KeyExchanges`.
+  An SSH configuration without `KeyExchanges` is not reported: the defaults depend on the library
+  version, which the scanner does not know.
+* The benchmark's held-out set was moved to the regression set after this work and a new one was
+  written and scored once: recall 0.36, against 0.40 for its predecessor when new. Closing the
+  measured gaps did not raise the held-out number; that is reported as it is.
+* Not done: type assertions, channels, nested non-embedded struct fields, method values,
+  cross-package types, `x509.Parse*` results, SSH host key algorithms, `nacl/sign`, SSH fields set
+  by assignment. All nine are named misses in `docs/benchmark.md`.

@@ -55,6 +55,11 @@ def _check_tls(f: Finding, scan: ScanResult) -> dict[str, Outcome]:
     out: dict[str, Outcome] = {}
     if ev.attributes.get("partial_parse"):
         out["explicit-classical-literal"] = (N, "The file has syntax errors and was only partially parsed.")
+    elif ev.evidence_type == "AST_RETURN_VALUE":
+        out["explicit-classical-literal"] = (
+            N,
+            "The list is returned from a function, not written in a tls.Config; this recipe does not edit it.",
+        )
     elif f.confidence is not Confidence.HIGH:
         out["explicit-classical-literal"] = (
             U,

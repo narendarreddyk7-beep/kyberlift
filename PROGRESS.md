@@ -99,7 +99,7 @@ support in the ecosystem first); detection of types that cross files; other lang
   admin, healthcheck passes, scan/preview/verify PASSED. Compose security options checked with a
   real scratch-based probe container (found and fixed the tmpfs noexec problem).
 - `make demo`: completes with verification PASSED.
-- `make benchmark`: held-out precision 1.00 recall 0.40, regression 1.00/1.00, fixtures 1.00/1.00; no false alarms in any of the 70 repositories.
+- `make benchmark`: held-out precision 1.00 recall 0.36 (a new probe set; the previous one scored 0.40 when new and is now in the regression set), regression 1.00/1.00, fixtures 1.00/1.00; no false alarms in any of the 84 repositories.
 - `pytest`: 263 passed, 3 skipped after Phase 12 (the 2 PostgreSQL tests pass when a server is given; 247 after Phase 11; 224 after Phase 10; 212 after Phase 9; 193 after Phase 8; 190 after Phase 7; 179 after Phase 6; 171 after Phase 5; 146 after Phase 4; 123 after Phase 3; 96 after Phase 2, 67 after Phase 1) (unreadable-file test is skipped when running as root; the same
   behaviour was checked by hand with the analyzer run as uid 65534: file reported as
   "unreadable: permission denied").
