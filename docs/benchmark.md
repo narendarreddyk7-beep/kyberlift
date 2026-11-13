@@ -5,10 +5,11 @@ counts below no longer match the scanner.
 
 ## What is measured
 
-Each repository is a small Go module with `// want: rule-id` comments on the lines where a reviewer
+Each repository is a small Go module or Python package with `// want: rule-id` (Go) or
+`# want: rule-id` (Python) comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
-label. `go-import-only` notes are informational and left out of the scores (9 such notes in the
-held-out set).
+label. `go-import-only` and `py-import-only` notes are informational and left out of the scores
+(9 such notes in the held-out set).
 
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
 expression the scanner does not evaluate is the right answer, and is labelled as such.
@@ -37,8 +38,15 @@ no longer measures anything new; it guards against regressions.
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
 
-Limits of all three: the labels were written by the same project that wrote the scanner, not by an
-independent reviewer; the repositories are small and synthetic; every case is Go.
+**python** (`tests/benchmark/python`) is what the Python analyzer was written against, so it is
+optimistic by construction, like the Go fixtures. **python-held-out** was written after the analyzer
+and scored once; nothing was changed afterwards. One of its cases counts twice against the scanner:
+`padding.PKCS1v15()` passed straight to `sign()` is reported as "RSA PKCS#1 v1.5, purpose unknown"
+where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. That is the
+only false alarm in any set, and it is a real use of RSA reported under a less specific rule.
+
+Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
+independent reviewer; the repositories are small and synthetic.
 
 ## Results
 
@@ -48,8 +56,10 @@ independent reviewer; the repositories are small and synthetic; every case is Go
 | held-out | 14 | 14 | 5 | 0 | 9 | 1.00 | 0.36 |
 | regression | 50 | 66 | 66 | 0 | 0 | 1.00 | 1.00 |
 | fixtures | 20 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
+| python-held-out | 16 | 16 | 9 | 1 | 7 | 0.90 | 0.56 |
+| python | 16 | 19 | 19 | 0 | 0 | 1.00 | 1.00 |
 
-### Held-out set, by rule
+### held-out set, by rule
 
 | Rule | TP | FP | FN |
 |---|---|---|---|
@@ -64,7 +74,7 @@ independent reviewer; the repositories are small and synthetic; every case is Go
 | `go-ssh-kex` | 0 | 0 | 1 |
 | `go-tls-explicit-classical-groups` | 1 | 0 | 0 |
 
-### Held-out set, every miss and every false alarm
+### held-out set, every miss and every false alarm
 
 - missed `go-ed25519-sign` in `key-from-channel/worker.go:10`
 - missed `go-rsa-sign` in `key-from-x509-parse/load.go:15`
@@ -75,6 +85,33 @@ independent reviewer; the repositories are small and synthetic; every case is Go
 - missed `go-ssh-kex` in `ssh-kex-assigned/server.go:8`
 - missed `go-rsa-sign` in `type-assertion/unwrap.go:11`
 - missed `go-rsa-sign` in `type-in-another-package/app/sign.go:10`
+
+### python-held-out set, by rule
+
+| Rule | TP | FP | FN |
+|---|---|---|---|
+| `py-ec-keygen` | 3 | 0 | 1 |
+| `py-ecdh-agree` | 1 | 0 | 0 |
+| `py-ecdsa-sign` | 1 | 0 | 0 |
+| `py-jwt-sign` | 1 | 0 | 0 |
+| `py-pq-library` | 1 | 0 | 0 |
+| `py-rsa-keygen` | 1 | 0 | 3 |
+| `py-rsa-pkcs1v15` | 0 | 1 | 0 |
+| `py-rsa-sign` | 0 | 0 | 1 |
+| `py-ssh-publickey-auth` | 0 | 0 | 1 |
+| `py-tls-ciphers` | 0 | 0 | 1 |
+| `py-tls-context` | 1 | 0 | 0 |
+
+### python-held-out set, every miss and every false alarm
+
+- missed `py-ec-keygen` in `function-bound-to-a-name/factory.py:7`
+- missed `py-rsa-keygen` in `import-with-fallback/compat.py:8`
+- missed `py-ssh-publickey-auth` in `paramiko-connect-with-key-file/deploy.py:6`
+- missed `py-rsa-sign` in `pkcs1v15-in-a-sign-call/sign.py:7`
+- false alarm `py-rsa-pkcs1v15` in `pkcs1v15-in-a-sign-call/sign.py:7`
+- missed `py-rsa-keygen` in `pyopenssl-keygen/certs.py:6`
+- missed `py-tls-ciphers` in `ssl-cipher-string/server.py:6`
+- missed `py-rsa-keygen` in `star-import/legacy.py:5`
 <!-- counts:end -->
 
 ## Duration
@@ -84,6 +121,8 @@ between machines and runs, so `--check` ignores it).
 
 | Set | Total | Median | Slowest |
 |---|---|---|---|
-| held-out | 0.03 s | 2 ms | 3 ms |
-| regression | 0.12 s | 2 ms | 5 ms |
-| fixtures | 0.05 s | 3 ms | 3 ms |
+| held-out | 0.04 s | 3 ms | 5 ms |
+| regression | 0.12 s | 2 ms | 4 ms |
+| fixtures | 0.05 s | 2 ms | 3 ms |
+| python-held-out | 0.04 s | 2 ms | 3 ms |
+| python | 0.04 s | 2 ms | 3 ms |

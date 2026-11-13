@@ -355,6 +355,131 @@ def _classify_tls_defaults(attrs: dict[str, Any], ctx: ModuleContext) -> Classif
     )
 
 
+# ---- Python (detection only; there are no Python recipes) ----
+
+_PY_REVIEW = " Kyberlift has no migration recipe for Python; expert review required."
+_STATIC["py-rsa-keygen"] = Classification(
+    QV, RiskLevel.UNKNOWN,
+    _STATIC["go-rsa-keygen"].risk_rationale, "An RSA key pair is generated.",
+    "Trace where this key is used (signing, encryption, certificates) before choosing a migration path." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-rsa-key-import"] = Classification(
+    QV, RiskLevel.UNKNOWN,
+    "RSA is quantum-vulnerable, but importing a key does not show whether it is used for signatures or "
+    "encryption, so exposure cannot be rated.",
+    "An RSA key is loaded.",
+    "Trace where this key is used before choosing a migration path." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-rsa-pkcs1v15"] = Classification(
+    QV, RiskLevel.UNKNOWN,
+    "RSA PKCS#1 v1.5 padding is used for both signatures and encryption; the padding object alone does "
+    "not show which, so exposure cannot be rated.",
+    "An RSA PKCS#1 v1.5 padding object is created.",
+    "Find the sign, verify, encrypt or decrypt call this padding is passed to." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-ec-keygen"] = Classification(
+    QV, RiskLevel.UNKNOWN,
+    "Elliptic-curve keys are quantum-vulnerable, but the same key type serves ECDSA signatures and ECDH "
+    "key agreement; generation alone does not show which, so exposure cannot be rated.",
+    "An elliptic-curve key is generated, derived or loaded.",
+    "Trace whether this key signs (ECDSA) or agrees keys (ECDH) before choosing a migration path." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-dsa-keygen"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    "DSA rests on the discrete logarithm problem, which Shor's algorithm would solve; it is also "
+    "deprecated in current standards.",
+    "A DSA key or its parameters are generated.",
+    f"Move off DSA; the standardised post-quantum signature schemes are {FIPS204_205}." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+for _rule, _what in {
+    "py-rsa-sign": "RSA signatures are created or verified.",
+    "py-ecdsa-sign": "ECDSA signatures are created or verified, or an ECDSA key is handled.",
+    "py-ed25519": "An Ed25519 or Ed448 signing key is created, loaded or used.",
+    "py-jwt-sign": "A JSON Web Token is signed or verified with a public-key algorithm named in the call.",
+}.items():
+    _STATIC[_rule] = Classification(
+        QV, RiskLevel.MEDIUM,
+        "Classical signature: forgery needs a quantum computer while the signature is still relied upon.",
+        _what, _SIG_NEXT.replace("No automated recipe is available yet; expert review required.", "").strip() + _PY_REVIEW,
+    )  # fmt: skip
+_STATIC["py-ssh-key"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    "SSH keys sign to authenticate; every SSH key type in use today is classical. Forgery needs a quantum "
+    "computer at the time of the login, so earlier sessions are not exposed by this.",
+    "An SSH key is generated or loaded with paramiko.",
+    "Inventory the SSH keys in use. No post-quantum SSH signature algorithm is standardised yet; the "
+    "session's key exchange is a separate, more urgent question." + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+for _rule, _what in {
+    "py-rsa-encrypt": "RSA public-key encryption or decryption is set up.",
+    "py-ecdh-agree": "An elliptic-curve Diffie-Hellman key agreement is performed.",
+    "py-dh": "Finite-field Diffie-Hellman parameters or keys are created.",
+    "py-x25519": "An X25519 or X448 key-agreement key is generated or loaded.",
+    "py-nacl-box": "NaCl box (X25519 + XSalsa20-Poly1305) is used.",
+}.items():
+    _STATIC[_rule] = Classification(
+        QV, RiskLevel.HIGH,
+        "Classical key establishment or public-key encryption: data recorded now can be decrypted once the "
+        "scheme is broken (harvest now, decrypt later).",
+        _what, _KEX_NEXT + _PY_REVIEW,
+    )  # fmt: skip
+_STATIC["py-x509-create"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    "Certificates and requests are signed with the issuer's key, which is classical in every public CA today; "
+    "the algorithm is set by the key passed to sign() and is not visible at the builder.",
+    "An X.509 certificate or certificate request is being built.",
+    "Plan certificate migration with your CA; post-quantum certificate signatures require ecosystem support."
+    + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-tls-context"] = Classification(
+    QuantumRelevance.NOT_DETERMINED, RiskLevel.UNKNOWN,
+    "Python's ssl module uses the key exchange groups of the OpenSSL it is linked against. OpenSSL 3.5 and "
+    "later offer the hybrid group X25519MLKEM768 by default; older versions offer classical groups only. "
+    "The OpenSSL version is a property of the machine that runs the code, not of the source.",
+    "A TLS context is created with OpenSSL's default key exchange groups.",
+    "On each deployment target run: python -c \"import ssl; print(ssl.OPENSSL_VERSION)\". With 3.5 or later, "
+    "confirm with a handshake test that a hybrid group is negotiated with your real peers. " + _PEER_NOTE,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-pq-library"] = Classification(
+    QuantumRelevance.POST_QUANTUM, RiskLevel.INFORMATIONAL,
+    "A post-quantum cryptography library is called.",
+    "A post-quantum library is used. Kyberlift does not check which algorithm is selected, whether it is a "
+    "standardised one, or whether the surrounding protocol uses it correctly.",
+    "Confirm the algorithm is a standardised one (ML-KEM, ML-DSA, SLH-DSA) and review the protocol design.",
+    MigrationStatus.NOT_APPLICABLE,
+)  # fmt: skip
+_STATIC["py-import-only"] = _STATIC["go-import-only"]
+
+
+def _classify_py_curve(attrs: dict[str, Any]) -> Classification:
+    curve = attrs.get("curve", "")
+    if attrs.get("hybrid_listed"):
+        return Classification(
+            QuantumRelevance.HYBRID_POST_QUANTUM, RiskLevel.INFORMATIONAL,
+            f"The TLS key exchange is set to {curve}, a hybrid post-quantum group. " + _PEER_NOTE,
+            "A TLS context selects a hybrid post-quantum key exchange group.",
+            "Confirm with a handshake test against your real peers that it is negotiated.",
+            MigrationStatus.NOT_APPLICABLE,
+        )  # fmt: skip
+    return Classification(
+        QV, RiskLevel.HIGH,
+        f"set_ecdh_curve pins the TLS key exchange to one classical curve ({curve}), so a hybrid post-quantum "
+        "group is never offered even where OpenSSL would offer one by default. Recorded sessions are exposed "
+        "to harvest-now-decrypt-later.",
+        "A TLS context restricts key exchange to a single classical elliptic curve.",
+        "Review why the curve is pinned; removing the call restores OpenSSL's defaults, which include "
+        "X25519MLKEM768 from OpenSSL 3.5. " + _PEER_NOTE + _PY_REVIEW,
+    )  # fmt: skip
+
+
 def _classify_ssh_kex(attrs: dict[str, Any]) -> Classification:
     peer = "The algorithm actually negotiated also depends on the remote peer."
     if attrs.get("key_exchanges_unresolved"):
@@ -397,6 +522,8 @@ def _classify_ssh_kex(attrs: dict[str, Any]) -> Classification:
 
 
 def classify(rule_id: str, attrs: dict[str, Any], ctx: ModuleContext) -> Classification:
+    if rule_id == "py-tls-ecdh-curve":
+        return _classify_py_curve(attrs)
     if rule_id == "go-ssh-kex":
         return _classify_ssh_kex(attrs)
     if rule_id == "go-tls-default-groups":

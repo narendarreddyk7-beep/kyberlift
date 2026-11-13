@@ -12,8 +12,8 @@ spec.loader.exec_module(benchmark)
 
 
 def test_every_set_exists_and_is_large_enough():
-    assert set(benchmark.SETS) == {"held-out", "regression", "fixtures"}
-    for name, minimum in [("held-out", 10), ("regression", 30)]:
+    assert set(benchmark.SETS) == {"held-out", "regression", "fixtures", "python-held-out", "python"}
+    for name, minimum in [("held-out", 10), ("regression", 30), ("python-held-out", 10), ("python", 10)]:
         cases = sorted(p for p in benchmark.SETS[name].iterdir() if p.is_dir())
         assert len(cases) >= minimum, name
         assert len([c for c in cases if benchmark.labels(c)]) >= minimum - 8, name

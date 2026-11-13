@@ -1,0 +1,5 @@
+from jose import jwt
+
+
+def issue(claims, key):
+    return jwt.encode(claims, key, algorithm="ES256")  # want: py-jwt-sign

@@ -8,6 +8,9 @@
   or verification named by `result_kind` and `result_id`. The CLI is unaffected.
 
 ### Added
+- Python scanning, detection only: `cryptography`, PyCryptodome, PyJWT, python-jose, PyNaCl,
+  paramiko keys, python-ecdsa, `ssl` and post-quantum libraries. Parsed with `ast`, never run.
+  No Python recipes: findings go to expert review. Held-out precision 0.90, recall 0.56.
 - Detection: key types are now followed across the files of a package, through embedded structs,
   type aliases, slices, maps and the results of local functions and methods. New rules for TLS 1.2
   cipher suites, NaCl box and SSH (public-key authentication, explicit key exchange lists).

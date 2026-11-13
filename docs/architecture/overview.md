@@ -28,6 +28,7 @@ as subprocesses.
 | Package | Responsibility |
 |---|---|
 | `go/analyzer` | Parses Go files with `go/parser` (standard library only), applies the rule tables and emits JSON. Also rewrites a `CurvePreferences` list and checks gofmt for the patch engine. Never builds or runs the scanned code. |
+| `scanner/python_analyzer.py` | Detection-only analyzer for Python: parses `.py` files with `ast` (never runs them) and resolves names through each file's imports. No recipes. |
 | `scanner` | Walks the repository with limits (size, count, no symlinks, skipped directories), runs the analyzer, applies the Python policy that turns raw matches into findings with ids, purposes and baseline risk. |
 | `risk_engine` | Deterministic risk model (`docs/security/risk-model.md`): baseline plus the context you supply (data sensitivity, exposure, signature lifetime). |
 | `cbom` | CycloneDX 1.7 export, validated against the bundled official schema before writing. |

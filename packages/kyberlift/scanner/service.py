@@ -14,6 +14,7 @@ from typing import Any
 from kyberlift import __version__
 from kyberlift.scanner.go_analyzer import run_go_analyzer
 from kyberlift.scanner.policy import ModuleContext, classify
+from kyberlift.scanner.python_analyzer import run_python_analyzer
 from kyberlift.schema import (
     AnalyzerInfo,
     Confidence,
@@ -96,12 +97,20 @@ def scan_path(
     repo_id = repository_id or default_repository_id(root)
 
     raw = run_go_analyzer(root, max_file_size=max_file_size, max_files=max_files)
+    py = run_python_analyzer(root, max_file_size=max_file_size, max_files=max_files)
+    raw_findings = sorted(
+        [*raw["findings"], *py["findings"]], key=lambda r: (r["file_path"], r["start_line"], r["start_column"])
+    )
+    skipped_files = [*raw["skipped_files"], *py["skipped_files"]]
+    # Both analyzers walk the same tree, so a directory both ignore is listed once.
+    skipped_dirs = list({s["path"]: s for s in [*raw["skipped_dirs"], *py["skipped_dirs"]]}.values())
+    parse_errors = [*raw["parse_errors"], *py["parse_errors"]]
     modules = [ModuleInfo(**m) for m in raw["modules"]]
     directives = [DebugDirective(**d) for d in raw["debug_directives"]]
 
     findings: list[Finding] = []
     seen: Counter[tuple[str, str, str, str]] = Counter()
-    for rf in raw["findings"]:
+    for rf in raw_findings:
         key = (rf["rule_id"], rf["file_path"], rf["symbol"], _WS.sub(" ", rf["snippet"]).strip())
         fp = _fingerprint(rf, seen[key])
         seen[key] += 1
@@ -116,7 +125,7 @@ def scan_path(
                 fingerprint=fp,
                 repository_id=repo_id,
                 scan_id=scan_id,
-                language=raw["language"],
+                language=rf.get("language", raw["language"]),
                 file_path=rf["file_path"],
                 start_line=rf["start_line"],
                 end_line=rf["end_line"],
@@ -146,14 +155,14 @@ def scan_path(
         )
 
     stats = ScanStats(
-        files_scanned=raw["files_scanned"],
-        files_skipped=len(raw["skipped_files"]),
-        dirs_skipped=len(raw["skipped_dirs"]),
-        parse_errors=len(raw["parse_errors"]),
+        files_scanned=raw["files_scanned"] + py["files_scanned"],
+        files_skipped=len(skipped_files),
+        dirs_skipped=len(skipped_dirs),
+        parse_errors=len(parse_errors),
         findings_total=len(findings),
         findings_by_risk=dict(sorted(Counter(f.risk_level.value for f in findings).items())),
         findings_by_purpose=dict(sorted(Counter(f.cryptographic_purpose.value for f in findings).items())),
-        truncated=raw["truncated"],
+        truncated=raw["truncated"] or py["truncated"],
     )
     return ScanResult(
         tool_version=__version__,
@@ -165,13 +174,16 @@ def scan_path(
         analyzers=[
             AnalyzerInfo(
                 language="go", name=raw["analyzer"], version=raw["analyzer_version"], runtime=raw["analyzer_runtime"]
-            )
+            ),
+            AnalyzerInfo(
+                language="python", name=py["analyzer"], version=py["analyzer_version"], runtime=py["analyzer_runtime"]
+            ),
         ],
         modules=modules,
         debug_directives=directives,
         stats=stats,
-        skipped_files=[SkippedPath(**s) for s in raw["skipped_files"]],
-        skipped_dirs=[SkippedPath(**s) for s in raw["skipped_dirs"]],
-        parse_errors=[ParseErrorRecord(**p) for p in raw["parse_errors"]],
+        skipped_files=[SkippedPath(**s) for s in skipped_files],
+        skipped_dirs=[SkippedPath(**s) for s in skipped_dirs],
+        parse_errors=[ParseErrorRecord(**p) for p in parse_errors],
         findings=findings,
     )

@@ -1,0 +1,200 @@
+"""The Python analyzer: what it reports, and above all what it must not."""
+
+import os
+
+import pytest
+from kyberlift.scanner import scan_path
+from kyberlift.scanner.python_analyzer import analyze_source, run_python_analyzer
+
+ASYM = "from cryptography.hazmat.primitives.asymmetric import "
+
+
+def rules(src: str) -> list[str]:
+    found, error = analyze_source("x.py", src)
+    assert error is None, error
+    return [f["rule_id"] for f in found]
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        (ASYM + "rsa\nk = rsa.generate_private_key(65537, 2048)\n", ["py-rsa-keygen"]),
+        (ASYM + "rsa as r\nk = r.generate_private_key(65537, 2048)\n", ["py-rsa-keygen"]),
+        ("import cryptography.hazmat.primitives.asymmetric.ec as e\nk = e.generate_private_key(e.SECP256R1())\n", ["py-ec-keygen"]),
+        ("import cryptography.hazmat.primitives.asymmetric.dh\n"
+         "p = cryptography.hazmat.primitives.asymmetric.dh.generate_parameters(2, 2048)\n", ["py-dh"]),
+        ("from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey\nk = X25519PrivateKey.generate()\n", ["py-x25519"]),
+        ("from Cryptodome.PublicKey import RSA\nk = RSA.generate(2048)\n", ["py-rsa-keygen"]),
+        ("import jwt\nt = jwt.encode({}, 'k', 'PS256')\n", ["py-jwt-sign"]),
+        ("import jwt\nt = jwt.decode('t', 'k', algorithms=('ES256', 'HS256'))\n", ["py-jwt-sign"]),
+        ("import oqs\nk = oqs.Signature('ML-DSA-65')\n", ["py-pq-library"]),
+        ("def f():\n    import ssl\n    return ssl.create_default_context()\n", ["py-tls-context"]),
+    ],
+)  # fmt: skip
+def test_names_are_resolved_through_the_imports(src, want):
+    assert rules(src) == want
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        # Nothing imported: the same names in local code mean nothing.
+        "def generate_private_key(): pass\nk = generate_private_key()\n",
+        "class rsa:\n    @staticmethod\n    def generate_private_key(): pass\nk = rsa.generate_private_key()\n",
+        # A relative import is the project's own module, whatever it is called.
+        "from . import rsa\nk = rsa.generate_private_key()\n",
+        "from .crypto import jwt\nt = jwt.encode({}, 'k', algorithm='RS256')\n",
+        # An unrelated package with a familiar tail.
+        "from mylib.asymmetric import rsa\nk = rsa.generate_private_key()\n",
+        # Symmetric algorithms and hashes.
+        "import hashlib, hmac\nt = hmac.new(b'k', b'd', hashlib.sha256)\n",
+        # set_ecdh_curve on something in a file that does not import ssl.
+        "class C:\n    def set_ecdh_curve(self, n): pass\nC().set_ecdh_curve('prime256v1')\n",
+    ],
+)
+def test_lookalikes_are_not_reported(src):
+    assert rules(src) == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        ASYM + "rsa\nrsa = object()\nk = rsa.generate_private_key()\n",  # reassigned
+        ASYM + "rsa\ndef f(rsa):\n    return rsa.generate_private_key()\n",  # parameter of the same name
+        ASYM + "rsa\nfor rsa in []:\n    rsa.generate_private_key()\n",  # loop variable
+        ASYM + "rsa\nclass rsa: pass\nk = rsa.generate_private_key()\n",  # class of the same name
+        "try:\n    from a import jwt\nexcept ImportError:\n    import jwt\nt = jwt.encode({}, 'k', algorithm='RS256')\n",
+    ],
+)
+def test_a_name_the_file_binds_itself_is_never_resolved(src):
+    """Conservative on purpose: a miss is acceptable, a finding on the project's own object is not."""
+    assert [r for r in rules(src) if r != "py-import-only"] == []
+
+
+def test_jwt_reports_only_literal_public_key_algorithms():
+    assert rules("import jwt\nt = jwt.encode({}, 'k', algorithm='HS256')\n") == ["py-import-only"]
+    assert rules("import jwt\nt = jwt.encode({}, 'k', algorithm=ALG)\n") == ["py-import-only"]
+    found, _ = analyze_source("x.py", "import jwt\nt = jwt.decode('t', 'k', algorithms=['RS256', 'EdDSA'])\n")
+    assert [(f["algorithm"], f["attributes"]["jwt_algorithm"]) for f in found] == [
+        ("RSA-PKCS1v15 (RS256)", "RS256"),
+        ("Ed25519 (EdDSA)", "EdDSA"),
+    ]
+
+
+def test_evidence_location_and_attributes():
+    src = (
+        ASYM
+        + "ec, rsa\n\n\ndef f():\n    a = rsa.generate_private_key(public_exponent=65537, key_size=3072)\n    b = ec.generate_private_key(ec.SECP384R1())\n"
+    )
+    found, _ = analyze_source("pkg/test_keys.py", src)
+    a, b = found
+    assert (a["start_line"], a["start_column"], a["attributes"]) == (5, 9, {"key_size": 3072})
+    assert a["symbol"] == "cryptography.hazmat.primitives.asymmetric.rsa.generate_private_key"
+    assert a["library"] == "cryptography" and a["detection_kind"] == "CONFIRMED_CALL" and a["confidence"] == "HIGH"
+    assert "generate_private_key(public_exponent" in a["snippet"] and a["in_test_file"] is True
+    assert b["attributes"] == {"curve": "SECP384R1"}
+
+
+def test_the_pinned_curve_is_a_heuristic_and_says_so():
+    found, _ = analyze_source("x.py", "import ssl\nctx = make()\nctx.set_ecdh_curve('prime256v1')\n")
+    (f,) = found
+    assert f["rule_id"] == "py-tls-ecdh-curve" and f["confidence"] == "MEDIUM"
+    assert f["detection_kind"] == "HEURISTIC_METHOD_CALL" and f["attributes"] == {
+        "curve": "prime256v1",
+        "hybrid_listed": False,
+    }
+    assert "not resolved" in f["assumptions"][0]
+    (h,) = analyze_source("x.py", "import ssl\nctx = make()\nctx.set_ecdh_curve('X25519MLKEM768')\n")[0]
+    assert h["attributes"]["hybrid_listed"] is True
+    # A curve that is not a literal says nothing.
+    assert rules("import ssl\nctx = make()\nctx.set_ecdh_curve(name)\n") == ["py-import-only"]
+
+
+def test_an_import_with_no_operation_is_a_note_not_a_finding():
+    found, _ = analyze_source("x.py", "from cryptography.fernet import Fernet\nf = Fernet(b'k')\n")
+    (note,) = found
+    assert (
+        note["rule_id"] == "py-import-only" and note["detection_kind"] == "IMPORT_ONLY" and note["confidence"] == "LOW"
+    )
+
+
+@pytest.mark.parametrize(
+    "src",
+    ["def f(:\n", "print 'python 2'\n", "x = (" * 5000, "\x00", "import jwt\n" + "(" * 300 + ")" * 300 + "\n"],
+)
+def test_source_that_does_not_parse_is_reported_and_never_raises(src):
+    found, error = analyze_source("x.py", src)
+    assert found == [] or error is None
+    assert error is None or isinstance(error, str)
+
+
+def test_the_file_is_never_imported_or_executed(tmp_path):
+    marker = tmp_path / "executed"
+    (tmp_path / "evil.py").write_text(
+        f"open({str(marker)!r}, 'w').write('x')\nimport os; os.system('touch {marker}')\n"
+        "from Crypto.PublicKey import RSA\nk = RSA.generate(2048)\n"
+    )
+    raw = run_python_analyzer(tmp_path, max_file_size=1_000_000, max_files=10)
+    assert [f["rule_id"] for f in raw["findings"]] == ["py-rsa-keygen"]
+    assert not marker.exists()
+
+
+def test_the_walk_skips_environments_symlinks_large_and_binary_files(tmp_path):
+    crypto = "from Crypto.PublicKey import RSA\nk = RSA.generate(2048)\n"
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "keys.py").write_text(crypto)
+    for d in [".venv/lib", "node_modules/x", "env/lib/site-packages/pkg", "myenv", "__pycache__"]:
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "keys.py").write_text(crypto)
+    (tmp_path / "myenv" / "pyvenv.cfg").write_text("home = /usr\n")  # a virtual environment under any name
+    (tmp_path / "big.py").write_text(crypto + "#" * 5000)
+    (tmp_path / "latin1.py").write_bytes(b"# \xe9\n" + crypto.encode())
+    outside = tmp_path.parent / f"outside-{os.getpid()}.py"
+    outside.write_text(crypto)
+    try:
+        (tmp_path / "link.py").symlink_to(outside)
+        raw = run_python_analyzer(tmp_path, max_file_size=1000, max_files=100)
+    finally:
+        outside.unlink()
+    assert [f["file_path"] for f in raw["findings"]] == ["app/keys.py"] and raw["files_scanned"] == 1
+    reasons = {s["path"]: s["reason"] for s in raw["skipped_files"]}
+    assert reasons["link.py"] == "symlink not followed" and reasons["latin1.py"] == "not UTF-8 text"
+    assert reasons["big.py"].startswith("file larger than limit")
+    assert {s["path"] for s in raw["skipped_dirs"]} == {".venv", "node_modules", "env", "myenv", "__pycache__"}
+
+
+def test_the_file_limit_truncates_instead_of_running_on(tmp_path):
+    for i in range(5):
+        (tmp_path / f"m{i}.py").write_text("x = 1\n")
+    raw = run_python_analyzer(tmp_path, max_file_size=1000, max_files=3)
+    assert raw["truncated"] is True and raw["files_scanned"] == 3
+
+
+def test_a_repository_with_both_languages_gets_both(tmp_path):
+    (tmp_path / "go.mod").write_text("module example.test/mixed\n\ngo 1.24\n")
+    (tmp_path / "main.go").write_text(
+        'package main\n\nimport "crypto/rsa"\n\nfunc f() { rsa.GenerateKey(nil, 2048) }\n'
+    )
+    (tmp_path / "tool.py").write_text("from Crypto.PublicKey import RSA\nk = RSA.generate(2048)\n")
+    (tmp_path / "broken.py").write_text("def f(:\n")
+    result = scan_path(tmp_path)
+    assert {(f.language, f.source_evidence.rule_id) for f in result.findings} == {
+        ("go", "go-rsa-keygen"),
+        ("python", "py-rsa-keygen"),
+    }
+    assert [a.language for a in result.analyzers] == ["go", "python"] and result.stats.files_scanned == 3
+    assert [(p.file_path) for p in result.parse_errors] == ["broken.py"]
+    py = next(f for f in result.findings if f.language == "python")
+    assert "no migration recipe for Python" in py.recommended_next_step
+    # Findings are stable across scans.
+    assert {f.fingerprint for f in scan_path(tmp_path).findings} == {f.fingerprint for f in result.findings}
+
+
+def test_python_findings_go_to_expert_review_never_to_a_recipe(tmp_path):
+    from kyberlift.migration_planner import build_plan
+
+    (tmp_path / "srv.py").write_text(
+        "import ssl\nctx = ssl.create_default_context()\nctx.set_ecdh_curve('prime256v1')\n"
+    )
+    plan = build_plan(scan_path(tmp_path))
+    assert plan.items == [] and len(plan.expert_review) == 2

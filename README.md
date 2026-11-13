@@ -105,21 +105,22 @@ the migration options for that finding:
 
 | ✅ Works | 🚧 Not yet |
 |---|---|
-| Scanning **Go** source code | Any other language |
-| RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings, JWT signing methods, `net/http` TLS, post-quantum code, and key methods such as `key.Sign(...)` | Types that cross files, keys held in slices or maps, type aliases, generics, SSH and NaCl — [all listed](docs/benchmark.md) |
+| Scanning **Go** source code, and **Python** for detection only (find and report; no automatic fixes) | Any other language; fixes for Python |
+| Go: RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings and TLS 1.2 cipher suites, JWT signing methods, `net/http` TLS, SSH, NaCl box, post-quantum code, and key methods such as `key.Sign(...)` followed across the files of a package. Python: `cryptography`, PyCryptodome, PyJWT and python-jose, PyNaCl, paramiko keys, `ssl` | Go: type assertions, keys from channels, types from another package. Python: methods on key objects, pyOpenSSL, cipher strings — [all listed](docs/benchmark.md) |
 | Automatic fixes for **TLS key exchange** and the Go version it needs | Certificates and signatures, which need standards the ecosystem hasn't finished adopting |
 | Verifying a patch by really building and testing the code | Doing that on *your* repositories without extra setup — it needs the [sandbox](docs/security/sandbox.md) (Docker with gVisor), which is tested under gVisor in CI but has had no outside review |
 | CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests, and background jobs with live progress | Single sign-on, cancelling a running job |
 
-**Measured, not claimed.** 84 small labelled repositories, in three sets. Across all of them the
-scanner raised **no false alarms** — when it reports cryptography, it is there.
+**Measured, not claimed.** 116 small labelled repositories, in five sets. In the 84 Go ones the
+scanner raised **no false alarms**. In the 32 Python ones it raised one: a real use of RSA reported
+as "purpose unknown" where a reviewer wanted "signature".
 
 What it misses is published too. On a held-out set written specifically to defeat it (type
 assertions, keys from channels, nested fields, types from another package, library fields with no
 rule), it finds **36%** of what a reviewer would mark. The set is replaced every time the scanner
 is improved against it; the previous one scored 40% when new, so the improvements close measured
 gaps without yet moving this number. On the regression set it finds **100%**. Real code sits
-between the two. Every individual miss is named in
+between the two. The Python analyzer, on its own held-out set, finds **56%**. Every individual miss is named in
 [`docs/benchmark.md`](docs/benchmark.md), and the test suite checks those numbers so they cannot
 drift from the code — including a test that fails if the held-out set ever stops finding
 weaknesses, so the measure cannot quietly turn into a victory lap.

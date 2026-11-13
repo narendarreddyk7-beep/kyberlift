@@ -37,10 +37,13 @@ SETS = {
     "held-out": ROOT / "tests" / "benchmark" / "held-out",
     "regression": ROOT / "tests" / "benchmark" / "cases",
     "fixtures": ROOT / "examples" / "go",
+    "python-held-out": ROOT / "tests" / "benchmark" / "python-held-out",
+    "python": ROOT / "tests" / "benchmark" / "python",
 }
+HELD_OUT = ("held-out", "python-held-out")
 DOC = ROOT / "docs" / "benchmark.md"
-WANT = re.compile(r"//\s*want:\s*([a-z0-9\-, ]+)")
-INFO_ONLY = {"go-import-only"}
+WANT = re.compile(r"(?://|#)\s*want:\s*([a-z0-9\-, ]+)")
+INFO_ONLY = {"go-import-only", "py-import-only"}
 SKIP_DIRS = {"vendor", "testdata", "node_modules"}
 
 Key = tuple[str, int, str]  # file, line, rule
@@ -89,7 +92,7 @@ class SetResult:
 
 def labels(case_dir: Path) -> set[Key]:
     out: set[Key] = set()
-    for f in sorted(case_dir.rglob("*.go")):
+    for f in sorted([*case_dir.rglob("*.go"), *case_dir.rglob("*.py")]):
         rel = f.relative_to(case_dir)
         if SKIP_DIRS & set(rel.parts[:-1]):
             continue  # out of scope by design; labelling them would be scoring a policy choice
@@ -132,17 +135,17 @@ def counts_section(sets: list[SetResult]) -> str:
         tp, fp, fn = s.totals()
         lines.append(f"| {s.name} | {len(s.cases)} | {tp + fn} | {tp} | {fp} | {fn} | {ratio(tp, tp + fp)} | "
                      f"{ratio(tp, tp + fn)} |")  # fmt: skip
-    bench = sets[0]  # the held-out set
-    lines += ["", "### Held-out set, by rule", "", "| Rule | TP | FP | FN |", "|---|---|---|---|"]
-    lines += [f"| `{r}` | {tp} | {fp} | {fn} |" for r, (tp, fp, fn) in bench.per_rule().items()]
-    lines += ["", "### Held-out set, every miss and every false alarm", ""]
-    for c in bench.cases:
-        for f, n, r in sorted(c.fn):
-            lines.append(f"- missed `{r}` in `{c.name}/{f}:{n}`")
-        for f, n, r in sorted(c.fp):
-            lines.append(f"- false alarm `{r}` in `{c.name}/{f}:{n}`")
-    if not any(c.fn or c.fp for c in bench.cases):
-        lines.append("- none")
+    for bench in (x for x in sets if x.name in HELD_OUT):
+        lines += ["", f"### {bench.name} set, by rule", "", "| Rule | TP | FP | FN |", "|---|---|---|---|"]
+        lines += [f"| `{r}` | {tp} | {fp} | {fn} |" for r, (tp, fp, fn) in bench.per_rule().items()]
+        lines += ["", f"### {bench.name} set, every miss and every false alarm", ""]
+        for c in bench.cases:
+            for f, n, r in sorted(c.fn):
+                lines.append(f"- missed `{r}` in `{c.name}/{f}:{n}`")
+            for f, n, r in sorted(c.fp):
+                lines.append(f"- false alarm `{r}` in `{c.name}/{f}:{n}`")
+        if not any(c.fn or c.fp for c in bench.cases):
+            lines.append("- none")
     return "\n".join(lines)
 
 
@@ -164,10 +167,11 @@ counts below no longer match the scanner.
 
 ## What is measured
 
-Each repository is a small Go module with `// want: rule-id` comments on the lines where a reviewer
+Each repository is a small Go module or Python package with `// want: rule-id` (Go) or
+`# want: rule-id` (Python) comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
-label. `go-import-only` notes are informational and left out of the scores ({info} such notes in the
-held-out set).
+label. `go-import-only` and `py-import-only` notes are informational and left out of the scores
+({info} such notes in the held-out set).
 
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
 expression the scanner does not evaluate is the right answer, and is labelled as such.
@@ -196,8 +200,15 @@ no longer measures anything new; it guards against regressions.
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
 
-Limits of all three: the labels were written by the same project that wrote the scanner, not by an
-independent reviewer; the repositories are small and synthetic; every case is Go.
+**python** (`tests/benchmark/python`) is what the Python analyzer was written against, so it is
+optimistic by construction, like the Go fixtures. **python-held-out** was written after the analyzer
+and scored once; nothing was changed afterwards. One of its cases counts twice against the scanner:
+`padding.PKCS1v15()` passed straight to `sign()` is reported as "RSA PKCS#1 v1.5, purpose unknown"
+where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. That is the
+only false alarm in any set, and it is a real use of RSA reported under a less specific rule.
+
+Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
+independent reviewer; the repositories are small and synthetic.
 
 ## Results
 

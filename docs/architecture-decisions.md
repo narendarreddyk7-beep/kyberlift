@@ -372,3 +372,23 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Not done: type assertions, channels, nested non-embedded struct fields, method values,
   cross-package types, `x509.Parse*` results, SSH host key algorithms, `nacl/sign`, SSH fields set
   by assignment. All nine are named misses in `docs/benchmark.md`.
+
+## ADR-027 — Python is scanned in-process with `ast`, detection only
+* The Python analyzer is a module of the `kyberlift` package, not a separate binary: the standard
+  library already has a parser, and a second toolchain would be unnecessary complexity.
+* `ast.parse` never imports or executes the file. It runs in the process that scans, so a hostile
+  file can cost time or memory within the 1 MiB file limit; recursion and memory errors are caught
+  and reported as parse errors. Files are parsed by the interpreter running Kyberlift, so syntax
+  newer than that interpreter is a parse error, not a guess.
+* A finding needs a name resolved through the file's own imports to a listed, documented symbol.
+  Any name the file binds itself (assignment, parameter, def, class, a second import from another
+  place) is treated as shadowed for the whole file. This is deliberately conservative: it misses
+  the common `try/except ImportError` fallback import, and never reports a project's own object.
+* No type inference: `key.sign(...)` is not resolved. One method name, `set_ecdh_curve`, is unique
+  enough to `ssl.SSLContext` to match by name in a file that imports `ssl`, at MEDIUM confidence.
+* `ssl` contexts are reported with UNKNOWN risk: the groups come from the OpenSSL the interpreter
+  is linked against (hybrid by default from OpenSSL 3.5), which is a fact about the deployment
+  machine, not the source.
+* No Python recipes and none planned in this step. Rule ids are prefixed `py-`, so the Go recipes
+  cannot match them, and the planner sends every Python finding to expert review.
+* Measured on a held-out set written afterwards and scored once: precision 0.90, recall 0.56.

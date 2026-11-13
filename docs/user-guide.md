@@ -29,15 +29,28 @@ An import with no detected operation is reported as `IMPORT_ONLY`, not as usage.
 ### Known gaps
 Intra-file tracking only: a `CurvePreferences` or `MaxVersion` assignment is linked to its `tls.Config`
 literal when the variable is bound once in the same file; aliases and other files are not followed.
-Types are read off the source one file at a time, never inferred by a type checker, so a key
-method such as `key.Sign(...)` is resolved only when the type is written down in the same file (a
-parameter, a declaration, a struct field, a method receiver, or the documented result of a
-constructor). Not resolved: types that cross files, keys held in slices or maps, type aliases,
-generics, and embedded struct fields. Also not covered: `tls.Config` values built without a
-composite literal;
-cipher suites; SSH, JWT and other libraries; dependencies and vendored code; non-Go languages;
-runtime configuration. Skipped: `vendor`, `node_modules`, `testdata`, `third_party`, directories
-starting with `.` or `_`, symlinks, and files over 1 MiB (configurable).
+Types are read off the source, never inferred by a type checker, so a key method such as
+`key.Sign(...)` is resolved only when the type is written down somewhere in the same package and
+directory: a parameter, a declaration, a struct field (including embedded structs), a type alias,
+a method receiver, the element type of a slice or map, the declared result of a function in the
+package, or the documented result of a constructor. Not resolved: types from another package, type
+assertions, values received from channels, nested non-embedded struct fields, method values and
+generics. Also not covered: `tls.Config` values built without a composite literal; SSH defaults
+and SSH fields set by assignment; dependencies and vendored code; runtime configuration. Skipped:
+`vendor`, `node_modules`, `testdata`, `third_party`, directories starting with `.` or `_`,
+symlinks, and files over 1 MiB (configurable).
+
+**Python is detection only.** `.py` files are parsed with the standard library `ast` module and
+never imported or run. A finding needs a name that resolves, through the file's own imports, to a
+documented symbol of `cryptography`, PyCryptodome, PyJWT, python-jose, PyNaCl, paramiko,
+python-ecdsa, `ssl`, or a post-quantum library (`oqs`, `pqcrypto`). A name the file also binds
+itself is treated as shadowed and not resolved, which also means a `try/except ImportError`
+fallback import is missed. There is no type inference, so methods on key objects are not resolved;
+no tracking across files; and no Python recipes: every Python finding goes to expert review. Files
+are parsed by the Python that runs Kyberlift, so newer syntax shows up as a parse error. Virtual
+environments (`pyvenv.cfg`), `site-packages`, `venv`, `env`, `build`, `dist` and `__pycache__` are
+skipped as well.
+
 `docs/benchmark.md` lists every case the scanner misses in its labelled benchmark.
 
 ## Install
