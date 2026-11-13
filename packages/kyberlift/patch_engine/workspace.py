@@ -117,12 +117,19 @@ class Workspace:
 
     @classmethod
     def create(
-        cls, source: Path, *, max_bytes: int = DEFAULT_MAX_BYTES, max_files: int = DEFAULT_MAX_FILES
+        cls,
+        source: Path,
+        *,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        max_files: int = DEFAULT_MAX_FILES,
+        parent: Path | None = None,
     ) -> Workspace:
         source = source.resolve()
         if not source.is_dir():
             raise WorkspaceError(f"Not a directory: {source}")
-        tmp = Path(tempfile.mkdtemp(prefix="kyberlift-ws-"))  # created with mode 0700
+        if parent is not None:
+            parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix="kyberlift-ws-", dir=parent))  # created with mode 0700
         dest = tmp / "src"
         dest.mkdir()
         omitted: list[OmittedPath] = []

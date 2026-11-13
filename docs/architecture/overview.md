@@ -55,8 +55,8 @@ keeps the provider, model, whether code was sent, and a hash of the input).
 ## Trust boundaries
 
 1. **Scanned source** is untrusted input. It is parsed, never built or executed, except bundled
-   examples during verification. A sandbox for other code is designed
-   (`docs/security/sandbox-design.md`) but not built.
+   examples during verification and, when configured, other code inside the sandbox
+   (`docs/security/sandbox.md`).
 2. **Users** reach the API through accounts, roles and per-repository grants; browsers are
    additionally constrained by the Host allow-list, the required request header and SameSite
    cookies.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from kyberlift.ai_assistant.config import AISettings
 from kyberlift.github_integration.config import GitHubSettings
+from kyberlift.verifier.sandbox import SandboxConfig
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,11 @@ class Settings:
     cookie_secure: bool = False
     run_worker: bool = True  # background worker thread for scans, previews and verifications
     session_hours: int = 12
+    # Job kinds the worker in this process takes. Empty = all. With a separate sandbox worker
+    # (kyberlift worker --kinds verify) the API is given "scan,preview" and never touches Docker.
+    worker_kinds: tuple[str, ...] = ()
+    # Where code from repositories other than the bundled fixtures is built and tested. None = nowhere.
+    sandbox: SandboxConfig | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -44,7 +50,20 @@ class Settings:
             else cls.allowed_hosts,
             cookie_secure=os.environ.get("KYBERLIFT_COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
             run_worker=os.environ.get("KYBERLIFT_RUN_WORKER", "true").lower() not in {"0", "false", "no"},
+            worker_kinds=parse_kinds(os.environ.get("KYBERLIFT_WORKER_KINDS", "")),
+            sandbox=SandboxConfig.from_env(),
         )
+
+
+JOB_KINDS = ("scan", "preview", "verify")
+
+
+def parse_kinds(raw: str) -> tuple[str, ...]:
+    kinds = tuple(k.strip().lower() for k in raw.split(",") if k.strip())
+    unknown = [k for k in kinds if k not in JOB_KINDS]
+    if unknown:
+        raise ValueError(f"Unknown job kind(s) {', '.join(unknown)}; choose from {', '.join(JOB_KINDS)}.")
+    return kinds
 
 
 class WorkspaceError(ValueError):

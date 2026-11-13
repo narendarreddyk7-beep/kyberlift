@@ -1,9 +1,10 @@
 """Decides whether Kyberlift may execute code from a source tree.
 
-Verification compiles and runs the project's code. Until a real sandbox
-exists (docs/security/sandbox-design.md) that is allowed only for Kyberlift's
-own fixtures, recognised by content: the tree must be byte-identical to a
-directory under examples/go in this checkout. There is no override flag.
+Verification compiles and runs the project's code. Directly on this machine
+that is allowed only for Kyberlift's own fixtures, recognised by content: the
+tree must be byte-identical to a directory under examples/go in this
+checkout. There is no override flag. Everything else needs the sandbox
+(sandbox.py, docs/security/sandbox.md).
 """
 
 from __future__ import annotations

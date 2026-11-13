@@ -5,8 +5,9 @@
     interoperability tests -> before/after snapshot comparison -> report
 
 A status is PASSED only when every required step actually ran and passed.
-Code is executed only for trusted fixtures (see trust.py); for anything else
-the run is BLOCKED before a single command is started.
+Code from anything other than Kyberlift's own fixtures (trust.py) is executed
+only inside the sandbox (sandbox.py). Without a working sandbox such a run is
+BLOCKED before a single command is started.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from kyberlift.patch_engine.gitinfo import head_commit
 from kyberlift.patch_engine.workspace import Workspace, WorkspaceError, sha256_bytes, tree_digest, tree_sha256
 from kyberlift.scanner.go_analyzer import AnalyzerError, run_go_check_format
 from kyberlift.schema import MigrationStatus
+from kyberlift.verifier.sandbox import Sandbox, SandboxConfig, SandboxUnavailable
 from kyberlift.verifier.trust import trusted_fixture_name
 
 STEP_TIMEOUT = 300
@@ -77,6 +79,9 @@ class Environment(BaseModel):
     host_platform: str
     isolation: str
     trusted_fixture: str | None
+    sandbox_runtime: str | None = None  # set only when the commands ran in the sandbox
+    sandbox_image: str | None = None
+    sandbox_image_id: str | None = None
 
 
 class ArtifactHash(BaseModel):
@@ -151,6 +156,7 @@ def _env(scratch: Path) -> dict[str, str]:
 class _Runner:
     def __init__(self) -> None:
         self.steps: list[Step] = []
+        self.sandbox: Sandbox | None = None
 
     def add(self, name: str, ok: bool | None, detail: str, *, required: bool = True) -> bool:
         status = StepStatus.NOT_RUN if ok is None else StepStatus.PASSED if ok else StepStatus.FAILED
@@ -160,15 +166,22 @@ class _Runner:
     def run(self, name: str, argv: list[str], cwd: Path, env: dict[str, str], *, required: bool = True,
             ok_detail: str = "", record: bool = True) -> tuple[bool, str]:  # fmt: skip
         start = time.monotonic()
-        try:
-            proc = subprocess.run(
-                argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT, check=False
-            )
-            code, out = proc.returncode, proc.stdout + proc.stderr
-        except subprocess.TimeoutExpired:
-            code, out = -1, f"timed out after {STEP_TIMEOUT}s"
-        except OSError as exc:
-            code, out = -1, str(exc)
+        if self.sandbox is not None and Path(argv[0]).name == "go":
+            # The host environment means nothing in there, and the source is mounted read-only,
+            # so a build must not try to leave a binary next to it.
+            if argv[1] == "build":
+                argv = [argv[0], "build", "-o", "/dev/null", *argv[2:]]
+            code, out = self.sandbox.run(argv, cwd)
+        else:
+            try:
+                proc = subprocess.run(
+                    argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=STEP_TIMEOUT, check=False
+                )
+                code, out = proc.returncode, proc.stdout + proc.stderr
+            except subprocess.TimeoutExpired:
+                code, out = -1, f"timed out after {STEP_TIMEOUT}s"
+            except OSError as exc:
+                code, out = -1, str(exc)
         if record:
             self.steps.append(
                 Step(name=name, required=required, status=StepStatus.PASSED if code == 0 else StepStatus.FAILED,
@@ -216,7 +229,11 @@ def _blocked(base: dict[str, object], reason: str, steps: list[Step]) -> Verific
                         migration_tests=[], snapshot_differences={}, blocked_reason=reason)  # fmt: skip
 
 
-def verify_patch(root: str | os.PathLike[str], patch_dir: str | os.PathLike[str]) -> Verification:
+def verify_patch(
+    root: str | os.PathLike[str], patch_dir: str | os.PathLike[str], sandbox: SandboxConfig | None = None
+) -> Verification:
+    """Verify a prepared patch. With ``sandbox`` every command runs in it, whatever the source;
+    without it only Kyberlift's own fixtures are executed, directly on this machine."""
     source = Path(root).expanduser()
     if not source.is_dir():
         raise VerifyUsageError(f"Path is not a directory: {source}")
@@ -262,23 +279,60 @@ def verify_patch(root: str | os.PathLike[str], patch_dir: str | os.PathLike[str]
     if not r.add("inputs", not problems, "; ".join(problems) or "Patch files match their recorded hashes and the "
                  "source matches the revision the patch was made for."):  # fmt: skip
         return _blocked(base, "; ".join(problems), r.steps)
-    if fixture is None:
-        reason = ("execution of this source is disabled: it is not one of Kyberlift's own fixtures, and no sandbox "
-                  "strong enough for other code exists yet (docs/security/sandbox-design.md)")  # fmt: skip
-        r.add("trust", False, reason)
-        return _blocked(base, reason, r.steps)
-    r.add("trust", True, f"Source is byte-identical to the bundled fixture '{fixture}'.")
-    if not go or not git:
-        reason = "the Go toolchain and git are required on PATH"
+    if sandbox is None:
+        if fixture is None:
+            reason = ("execution of this source is disabled: it is not one of Kyberlift's own fixtures and no sandbox "
+                      "is configured (KYBERLIFT_SANDBOX_IMAGE, see docs/security/sandbox.md)")  # fmt: skip
+            r.add("trust", False, reason)
+            return _blocked(base, reason, r.steps)
+        r.add("trust", True, f"Source is byte-identical to the bundled fixture '{fixture}'; commands run directly "
+              "on this machine.")  # fmt: skip
+        if not go or not git:
+            reason = "the Go toolchain and git are required on PATH"
+            r.add("toolchain", False, reason)
+            return _blocked(base, reason, r.steps)
+        return _pipeline(base, r, patch, files, source, go, git, None)
+    if not git:
+        reason = "git is required on PATH"
         r.add("toolchain", False, reason)
         return _blocked(base, reason, r.steps)
+    box = Sandbox(sandbox)
+    try:
+        try:
+            info = box.probe()
+        except SandboxUnavailable as exc:
+            reason = f"the sandbox is configured but cannot be used: {exc}"
+            r.add("trust", False, reason)
+            return _blocked(base, reason, r.steps)
+        base["environment"] = Environment(
+            go_version=info.go_version, goos_goarch=info.goos_goarch, host_platform=platform.platform(),
+            isolation=info.describe(sandbox), trusted_fixture=fixture, sandbox_runtime=info.runtime,
+            sandbox_image=info.image, sandbox_image_id=info.image_id,
+        )  # fmt: skip
+        r.add("trust", True, f"The source is treated as untrusted: every command runs in the sandbox "
+              f"(runtime {info.runtime}, image {info.image_id[:19]}).")  # fmt: skip
+        ok, out = box.fetch_modules(source)
+        r.steps.append(Step(name="dependencies", required=True, status=StepStatus.PASSED if ok else StepStatus.FAILED,
+                            command="go mod download" if out and ok and "No external" not in out else None,
+                            detail=(out if "No external" in out else "Modules were downloaded by a step that saw only "
+                                    "go.mod and go.sum, then mounted read-only.") if ok else
+                            "the modules named in go.mod could not be downloaded", output_tail="" if ok else out[-2000:]))  # fmt: skip
+        if not ok:
+            return _blocked(base, "the modules named in go.mod could not be downloaded, so nothing was built", r.steps)
+        r.sandbox = box
+        return _pipeline(base, r, patch, files, source, "go", git, sandbox.scratch_dir)
+    finally:
+        box.close()
 
+
+def _pipeline(base: dict[str, object], r: _Runner, patch: Patch, files: dict[str, bytes], source: Path, go: str,
+              git: str, scratch: Path | None) -> Verification:  # fmt: skip
     baseline_tests: list[TestOutcome] = []
     existing: list[TestOutcome] = []
     migration: list[TestOutcome] = []
     differences: dict[str, list[str]] = {}
     try:
-        with Workspace.create(source) as orig, Workspace.create(source) as ws:
+        with Workspace.create(source, parent=scratch) as orig, Workspace.create(source, parent=scratch) as ws:
             env_o, env_p = _env(orig.scratch), _env(ws.scratch)
             # --- Baseline: the original must build and pass its own tests, or failures are not the patch's ---
             ok, out = r.run(
@@ -393,7 +447,7 @@ def verify_patch(root: str | os.PathLike[str], patch_dir: str | os.PathLike[str]
         summary = f"PARTIAL: everything that ran passed, but these required checks did not run: {', '.join(not_run)}."
     else:
         status, state = VerificationStatus.PASSED, MigrationStatus.VERIFIED
-        summary = ("PASSED: the patched fixture builds, passes go vet and all tests, and negotiates X25519MLKEM768 "
+        summary = ("PASSED: the patched source builds, passes go vet and all tests, and negotiates X25519MLKEM768 "
                    "with a compatible local peer. This says nothing about real remote peers.")  # fmt: skip
     return Verification(**base, status=status, state=state, summary=summary, steps=r.steps,  # type: ignore[arg-type]
                         baseline_generated_tests=baseline_tests, existing_tests=existing, migration_tests=migration,

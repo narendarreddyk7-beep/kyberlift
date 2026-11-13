@@ -81,8 +81,8 @@ Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-releas
   registration through the API, viewer sees only the granted repository, controls hidden).
 
 ## Remaining
-Beyond the MVP, in priority order: a sandbox so verification can run on any repository
-(docs/security/sandbox-design.md); more recipes (TLS certificates and signatures need ML-DSA
+Beyond the MVP, in priority order: a first run of the sandbox under gVisor on a real host
+(docs/security/sandbox.md; so far only CI can show it); more recipes (TLS certificates and signatures need ML-DSA
 support in the ecosystem first); detection of types that cross files; other languages. Open security items: docs/security/security-review.md.
 
 ## Tests executed (2026-11-12, Ubuntu 24.04, Go 1.24.7, Python 3.13.18, PostgreSQL 16)
@@ -113,8 +113,14 @@ support in the ecosystem first); detection of types that cross files; other lang
 - Fixture snippets include the `// want:` label comments (cosmetic).
 - Phase 5 tests run the generated Go tests for real: they fail on unpatched fixtures (hybrid
   handshake rejected) and pass on patched ones; 50 repeated runs with -race passed.
-- Verification executes code only for bundled fixtures. The sandbox for other repositories is
-  designed (docs/security/sandbox-design.md) but not built, so verifying your own code is BLOCKED.
+- Verification of other repositories needs the sandbox (docs/security/sandbox.md). Its 36 tests
+  pass with real containers (Docker 29.9, a local Go 1.24.7 image), including hostile test code
+  that tries the network, root, host secrets, writes, a timeout, an output flood, memory and
+  process exhaustion, and a full API verify of a non-fixture repository. They ran under `runc`
+  via a test-only switch: gVisor could not be downloaded in the development workspace, so the
+  real runtime policy is covered only by unit tests there and by the CI job `sandbox-gvisor`.
+  The download step was tested against a module proxy on disk, not proxy.golang.org. Not tried on
+  macOS.
 - PostgreSQL: tested against a local PostgreSQL 16 server and in CI (opt-in test), not through
   the Compose postgres profile.
 - AI: never run against a real model. Tests use recorded request/response shapes from the

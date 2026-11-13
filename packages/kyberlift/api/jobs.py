@@ -112,10 +112,11 @@ def enqueue(db: Session, kind: JobKind, repository_id: str, actor: str, request:
     return job
 
 
-def recover_interrupted(sessions: sessionmaker[Session]) -> int:
-    """Fail jobs left RUNNING by a process that stopped. Called once at startup."""
+def recover_interrupted(sessions: sessionmaker[Session], worker: str) -> int:
+    """Fail jobs this worker left RUNNING when its process stopped. Called once when a worker
+    starts, and only for its own name: another worker's running jobs are still running."""
     with sessions() as db:
-        rows = db.scalars(select(Job).where(Job.status == JobStatus.RUNNING.value)).all()
+        rows = db.scalars(select(Job).where(Job.status == JobStatus.RUNNING.value, Job.worker == worker)).all()
         for job in rows:
             job.status = JobStatus.FAILED.value
             job.error_code = "interrupted"
@@ -136,7 +137,9 @@ class Worker:
         context: JobContext,
         name: str = "worker-1",
         poll_seconds: float = 0.2,
+        kinds: tuple[str, ...] = (),
     ) -> None:
+        self.kinds = kinds  # empty = every kind
         self.sessions = sessions
         self.context = context
         self.name = name
@@ -198,9 +201,10 @@ class Worker:
         more than one worker is running."""
         with self.sessions() as db:
             while True:
-                candidate = db.scalar(
-                    select(Job.id).where(Job.status == JobStatus.QUEUED.value).order_by(Job.created_at).limit(1)
-                )
+                queued = select(Job.id).where(Job.status == JobStatus.QUEUED.value)
+                if self.kinds:
+                    queued = queued.where(Job.kind.in_(self.kinds))
+                candidate = db.scalar(queued.order_by(Job.created_at).limit(1))
                 if candidate is None:
                     return None
                 claimed = db.execute(

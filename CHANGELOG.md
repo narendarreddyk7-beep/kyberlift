@@ -8,6 +8,10 @@
   or verification named by `result_kind` and `result_id`. The CLI is unaffected.
 
 ### Added
+- Verification sandbox for repositories other than the bundled examples: gVisor or Kata runtime
+  required, no network, read-only source, limits, dependencies fetched without the code. Off
+  until `KYBERLIFT_SANDBOX_IMAGE` is set. `kyberlift sandbox check`, `kyberlift worker`.
+  See `docs/security/sandbox.md` for what has and has not been tested.
 - Background job queue with live progress in the dashboard (`/api/v1/jobs`, migration 0004).
 - Detection of key methods (`key.Sign(...)`), `crypto.Signer` variables, dot imports,
   `crypto/dsa`, JWT signing-method constants and `net/http` TLS entry points.

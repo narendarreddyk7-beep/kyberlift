@@ -77,14 +77,14 @@ def create_app(
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
     # Slow work runs in a worker thread, not in the request. Tests drive it with run_once().
-    worker = Worker(sessions, JobContext(settings=settings))
+    worker = Worker(sessions, JobContext(settings=settings), kinds=settings.worker_kinds)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        interrupted = recover_interrupted(sessions)
-        if interrupted:
-            log.warning("failed %d job(s) left running by a previous process", interrupted)
         if settings.run_worker:
+            interrupted = recover_interrupted(sessions, worker.name)
+            if interrupted:
+                log.warning("failed %d job(s) left running by a previous process", interrupted)
             worker.start()
         try:
             yield

@@ -154,9 +154,10 @@ tests, and compares the logged TLS settings before and after.
 | FAILED | a step failed; the patch is not verified |
 | BLOCKED | nothing was executed: inputs do not match, the original is already broken, or the code is not trusted |
 
-**Only Kyberlift's own fixtures are executed.** A tree must be byte-identical to a directory under
-`examples/go`; there is no override. Running your own repositories needs the sandbox described in
-`docs/security/sandbox-design.md`, which is not built. The evidence report (JSON) records source
+**Without a sandbox, only Kyberlift's own fixtures are executed.** A tree must be byte-identical
+to a directory under `examples/go`; there is no override. Your own repositories are verified only
+inside the sandbox (`docs/security/sandbox.md`): set `KYBERLIFT_SANDBOX_IMAGE`, then run
+`kyberlift sandbox check`. It needs Docker with gVisor or Kata Containers. The evidence report (JSON) records source
 and patch hashes, recipe version, Go toolchain, every step and test outcome, and limitations.
 Exit codes: `0` PASSED, `1` PARTIAL, `2` usage, `3` FAILED, `4` BLOCKED.
 

@@ -102,3 +102,56 @@ jobs:
           curl -fsS -b jar $H "$API/verifications/$VER" | jq -e '.status == "PASSED"'
       - if: always()
         run: docker compose logs api
+
+  sandbox:
+    # The sandbox's restrictions, checked with real containers. This job uses runc through a
+    # switch only tests can reach: it proves the flags, not the kernel boundary (see sandbox-gvisor).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: make setup
+      - run: docker pull golang:1.27
+      - run: .venv/bin/python -m pytest tests/integration/test_sandbox.py -q
+        env:
+          KYBERLIFT_TEST_SANDBOX_IMAGE: golang:1.27
+
+  sandbox-gvisor:
+    # The same tests under gVisor, through the real runtime policy. Allowed to fail without
+    # failing the workflow until it has been seen to pass on this runner; read its result.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: make setup
+      - name: install gVisor and register it with Docker
+        run: |
+          set -euo pipefail
+          URL=https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)
+          cd "$(mktemp -d)"
+          curl -fsSLO "$URL/runsc" -O "$URL/runsc.sha512" -O "$URL/containerd-shim-runsc-v1" -O "$URL/containerd-shim-runsc-v1.sha512"
+          sha512sum -c runsc.sha512 -c containerd-shim-runsc-v1.sha512
+          chmod a+rx runsc containerd-shim-runsc-v1
+          sudo mv runsc containerd-shim-runsc-v1 /usr/local/bin/
+          sudo /usr/local/bin/runsc install
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | grep -q runsc
+      - run: docker pull golang:1.27
+      - run: KYBERLIFT_SANDBOX_IMAGE=golang:1.27 .venv/bin/kyberlift sandbox check
+      - run: .venv/bin/python -m pytest tests/integration/test_sandbox.py -q
+        env:
+          KYBERLIFT_TEST_SANDBOX_IMAGE: golang:1.27
+          KYBERLIFT_TEST_SANDBOX_RUNTIME: runsc

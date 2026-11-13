@@ -153,7 +153,7 @@ def run_verify(ctx: JobContext, db: Session, job: Job, progress: Progress) -> Ou
     with tempfile.TemporaryDirectory(prefix="kyberlift-job-") as tmp:
         out = Path(tmp) / "patch"
         write_artifacts(patch, out)
-        verification = verify_patch(path, out)
+        verification = verify_patch(path, out, ctx.settings.sandbox)
         artifacts = {
             p.relative_to(out).as_posix(): p.read_text(encoding="utf-8") for p in sorted(out.rglob("*")) if p.is_file()
         }

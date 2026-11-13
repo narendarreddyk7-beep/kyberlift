@@ -169,7 +169,7 @@ so the TLS recipe is NEEDS_CONTEXT for it. `MaxVersion` values are evaluated whe
   (toolchain recipe).
 * The evidence report is the verification record itself (no separate evidence store yet).
 * The run environment is reduced (GOPROXY=off, GOTOOLCHAIN=local, CGO_ENABLED=0, private TMPDIR)
-  but is explicitly not a sandbox; see docs/security/sandbox-design.md.
+  but is explicitly not a sandbox. Other code runs only in the sandbox of ADR-025.
 
 ## ADR-017 — Backend API and database (Phase 7)
 * One FastAPI application created by a factory (`create_app(settings)`), so tests run the real app
@@ -328,3 +328,21 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   acceptable before 1.0 and recorded in the changelog.
 * Not done: cancellation, per-user quotas, more than one worker thread by default. The sandbox
   design calls for exactly this narrow queue between the API and whatever runs untrusted code.
+
+## ADR-025 — Verification sandbox
+* Untrusted code runs in Docker containers started by `verifier/sandbox.py`, one per command,
+  through the `docker` CLI. No new Python dependency and no Docker SDK.
+* The runtime must be gVisor or Kata. `runc` is refused in code, not by configuration; the only
+  way around it is a constructor argument used by the tests, which the environment, CLI and API
+  cannot set. A plain container shares the host kernel, which is not enough for code we did not write.
+* The source is mounted read-only. This breaks tests that write next to their sources, but it
+  means sandboxed code can never alter the tree that Kyberlift later hashes and patches.
+* Build and module caches are size-capped tmpfs volumes held open for the run by an idle
+  container, because a bind-mounted host directory cannot be size-limited portably.
+* Dependencies are fetched by a step that receives only go.mod and go.sum. Egress filtering for
+  that step is left to the operator (a named Docker network); Docker has no portable per-host rule.
+* A configured sandbox that cannot start blocks the run, fixtures included: no silent fallback.
+* Docker access stays out of the API process by running `kyberlift worker --kinds verify`
+  separately; job recovery is per worker name so one process cannot fail another's running jobs.
+* Not done: Firecracker, per-user quotas, private modules, cgo.
+

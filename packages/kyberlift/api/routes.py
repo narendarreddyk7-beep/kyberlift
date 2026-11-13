@@ -655,7 +655,9 @@ def build_router(
             "database": settings.database_url.split("://")[0],
             "scanner": {"languages": ["go"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
                         "ignored_directories": ["vendor", "node_modules", "testdata", "third_party", ".*", "_*"]},
-            "verification": "Kyberlift's own fixtures only (no sandbox for other code yet)",
+            "verification": (f"Any registered repository, inside the sandbox (runtime {settings.sandbox.runtime}, "
+                             f"image {settings.sandbox.image})") if settings.sandbox else
+                            "Kyberlift's own fixtures only (no sandbox is configured: KYBERLIFT_SANDBOX_IMAGE)",
             "github_integration": {**settings.github.status(), "note": "Pull requests can be opened for PASSED verifications."
                                    if settings.github.app_configured else "Set KYBERLIFT_GITHUB_APP_ID and KYBERLIFT_GITHUB_PRIVATE_KEY_FILE, then restart the API."},
             "ai_assistant": {**settings.ai.status(), "note": (

@@ -375,12 +375,15 @@ def verify(
 ) -> None:
     """Build and test a prepared patch in an isolated copy and produce an evidence report.
 
-    Code is executed only for Kyberlift's own fixtures; anything else is BLOCKED.
+    Kyberlift's own fixtures run directly. Any other code runs only inside the sandbox
+    (KYBERLIFT_SANDBOX_IMAGE, see 'kyberlift sandbox check'); without one it is BLOCKED.
     Exit codes: 0 PASSED, 1 PARTIAL, 2 usage error, 3 FAILED, 4 BLOCKED.
     """
+    from kyberlift.verifier.sandbox import SandboxConfig, SandboxUnavailable
+
     try:
-        v = verify_patch(path, patch_dir)
-    except VerifyUsageError as exc:
+        v = verify_patch(path, patch_dir, SandboxConfig.from_env())
+    except (VerifyUsageError, SandboxUnavailable) as exc:
         raise _fail(str(exc), EXIT_USAGE) from exc
     report = v.model_dump_json(indent=2) + "\n"
     typer.echo(report if output_format is OutputFormat.json else render_verification_text(v), nl=False)
@@ -556,6 +559,78 @@ def serve(
                 err=True,
             )
     uvicorn.run("kyberlift.api.app:create_app", factory=True, host=host, port=port)
+
+
+@app.command()
+def worker(
+    kinds: Annotated[
+        str, typer.Option(help="Comma-separated job kinds to take: scan, preview, verify. Default: all.")
+    ] = "",
+    name: Annotated[str, typer.Option(help="Recorded on each job this worker runs.")] = "worker-external",
+) -> None:
+    """Run queued jobs in this process instead of inside the API.
+
+    For sandboxed verification: run this where Docker is, with --kinds verify, and start the
+    API with KYBERLIFT_WORKER_KINDS=scan,preview so that the API itself never talks to Docker.
+    """
+    import signal
+    import threading
+
+    from kyberlift.api import job_handlers  # noqa: F401 - registers the handlers
+    from kyberlift.api.config import Settings, parse_kinds
+    from kyberlift.api.db import make_engine, make_session_factory, upgrade
+    from kyberlift.api.jobs import JobContext, Worker, recover_interrupted
+    from kyberlift.verifier.sandbox import SandboxUnavailable
+
+    try:
+        settings = Settings.from_env()
+        wanted = parse_kinds(kinds)
+    except (ValueError, SandboxUnavailable) as exc:
+        raise _fail(str(exc), EXIT_USAGE) from exc
+    upgrade(settings.database_url)
+    sessions = make_session_factory(make_engine(settings.database_url))
+    failed = recover_interrupted(sessions, name)
+    if failed:
+        typer.echo(f"Marked {failed} job(s) from a previous run of '{name}' as interrupted.", err=True)
+    w = Worker(sessions, JobContext(settings=settings), name=name, kinds=wanted)
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    sandbox = f"sandbox {settings.sandbox.runtime}/{settings.sandbox.image}" if settings.sandbox else "no sandbox"
+    typer.echo(f"Worker '{name}' is taking {', '.join(wanted) or 'all'} jobs ({sandbox}). Ctrl+C stops it.", err=True)
+    w.start()
+    stop.wait()
+    typer.echo("Stopping after the current job.", err=True)
+    w.stop(timeout=3600)
+
+
+sandbox_app = typer.Typer(help="The sandbox that builds and tests code from your repositories.", no_args_is_help=True)
+app.add_typer(sandbox_app, name="sandbox")
+
+
+@sandbox_app.command("check")
+def sandbox_check() -> None:
+    """Start the sandbox once and report whether it can be used. Runs no project code."""
+    from kyberlift.verifier.sandbox import Sandbox, SandboxConfig, SandboxUnavailable
+
+    try:
+        cfg = SandboxConfig.from_env()
+    except SandboxUnavailable as exc:
+        raise _fail(f"Sandbox settings are not valid: {exc}", EXIT_USAGE) from exc
+    if cfg is None:
+        typer.echo("The sandbox is off: KYBERLIFT_SANDBOX_IMAGE is not set.")
+        typer.echo("Only Kyberlift's own fixtures can be verified. See docs/security/sandbox.md.")
+        raise typer.Exit(EXIT_FINDINGS)
+    try:
+        with Sandbox(cfg) as box:
+            info = box.probe()
+    except SandboxUnavailable as exc:
+        typer.echo(f"The sandbox cannot be used: {exc}.")
+        raise typer.Exit(EXIT_FAILURE) from exc
+    typer.echo(f"The sandbox works.\n  runtime   {info.runtime}\n  image     {info.image} ({info.image_id[:19]})\n"
+               f"  toolchain {info.go_version} {info.goos_goarch}\n  docker    {info.docker_version}\n"
+               f"  limits    {cfg.memory_mb} MB, {cfg.cpus:g} CPUs, {cfg.pids} processes, "
+               f"{cfg.step_timeout}s per step")  # fmt: skip
 
 
 # ---- accounts ------------------------------------------------------------------------------

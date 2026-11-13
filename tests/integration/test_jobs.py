@@ -148,11 +148,12 @@ def test_jobs_left_running_by_a_dead_process_are_failed_at_startup(env):
         db.commit()
         job_id = job.id
 
-    assert recover_interrupted(sessions) == 1
+    assert recover_interrupted(sessions, "some-other-worker") == 0  # a live worker elsewhere keeps its jobs
+    assert recover_interrupted(sessions, "worker-that-died") == 1
     body = client.get(f"{V1}/jobs/{job_id}").json()
     assert body["status"] == "FAILED" and body["error_code"] == "interrupted"
     assert "stopped before this job finished" in body["error"]
-    assert recover_interrupted(sessions) == 0  # nothing left to recover
+    assert recover_interrupted(sessions, "worker-that-died") == 0  # nothing left to recover
 
 
 def test_the_worker_thread_runs_jobs_on_its_own(env):
@@ -199,3 +200,26 @@ def test_repository_deleted_between_queueing_and_running(env):
     drain_jobs(client)
     with sessions() as db:
         assert db.scalars(select(Job)).all() == []  # the job went with the repository
+
+
+def test_a_worker_limited_to_some_kinds_leaves_the_rest_queued(env):
+    """The sandbox worker takes only verify jobs, so the API process never needs Docker."""
+    client, ws, app, sessions = env
+    repo = register(client, ws / "classical-tls")
+    with sessions() as db:
+        scan = enqueue(db, JobKind.SCAN, repo, "test", {}).id
+        db.commit()
+    ctx = JobContext(settings=app.state.settings)
+    assert Worker(sessions, ctx, name="sandbox", kinds=("verify",)).run_once() is False
+    assert client.get(f"{V1}/jobs/{scan}").json()["status"] == "QUEUED"
+    assert Worker(sessions, ctx, name="api", kinds=("scan", "preview")).run_once() is True
+    body = client.get(f"{V1}/jobs/{scan}").json()
+    assert body["status"] == "SUCCEEDED" and body["worker"] == "api"
+
+
+def test_unknown_job_kinds_in_the_settings_are_refused():
+    from kyberlift.api.config import parse_kinds
+
+    assert parse_kinds("") == () and parse_kinds(" Scan, preview ") == ("scan", "preview")
+    with pytest.raises(ValueError, match="Unknown job kind"):
+        parse_kinds("verify,deploy")
