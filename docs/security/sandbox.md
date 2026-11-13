@@ -42,8 +42,9 @@ tampered download fails the build. If the download fails, the run is `BLOCKED`.
 
 ## Turning it on
 
-1. Install gVisor on the machine that runs Docker and register it (`runsc install`, restart
-   Docker). See https://gvisor.dev/docs/user_guide/install/. This is a system-wide change.
+1. Install gVisor on the machine that runs Docker, from its package repository, and register it
+   (`runsc install`, restart Docker). See https://gvisor.dev/docs/user_guide/install/. This is a
+   system-wide change.
 2. Pull a Go toolchain image yourself, ideally pinned by digest: `docker pull golang:1.27`.
 3. Set `KYBERLIFT_SANDBOX_IMAGE=golang:1.27` and run `kyberlift sandbox check`. It starts the
    sandbox once, runs no project code, and says exactly what is missing if it cannot.

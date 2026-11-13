@@ -140,13 +140,13 @@ jobs:
       - name: install gVisor and register it with Docker
         run: |
           set -euo pipefail
-          URL=https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)
-          cd "$(mktemp -d)"
-          curl -fsSLO "$URL/runsc" -O "$URL/runsc.sha512" -O "$URL/containerd-shim-runsc-v1" -O "$URL/containerd-shim-runsc-v1.sha512"
-          sha512sum -c runsc.sha512 -c containerd-shim-runsc-v1.sha512
-          chmod a+rx runsc containerd-shim-runsc-v1
-          sudo mv runsc containerd-shim-runsc-v1 /usr/local/bin/
-          sudo /usr/local/bin/runsc install
+          # From gVisor's apt repository: single-file downloads of runsc were withdrawn in 2026.
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q runsc
+          runsc --version
+          sudo runsc install
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | grep -q runsc
       - run: docker pull golang:1.27

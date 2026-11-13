@@ -24,6 +24,7 @@ from kyberlift.patch_engine import generate_patch, tree_digest, write_artifacts
 from kyberlift.scanner import scan_path
 from kyberlift.verifier import VerificationStatus, verify_patch
 from kyberlift.verifier.sandbox import (
+    TMP,
     Sandbox,
     SandboxConfig,
     SandboxUnavailable,
@@ -114,7 +115,12 @@ def test_every_command_is_started_with_the_full_set_of_restrictions(tmp_path):
     assert [m for m in mounts if "readonly" not in m] == [m for m in mounts if m.endswith("dst=/cache")]
     env = dict(e.split("=", 1) for e in value("--env"))
     assert env["GOPROXY"] == "off" and env["GOTOOLCHAIN"] == "local" and env["CGO_ENABLED"] == "0"
-    assert not set(env) & set(os.environ) - {"PATH", "HOME", "TMPDIR"}  # nothing is inherited from this process
+    # The environment is a fixed list built by the sandbox: nothing is copied from this process.
+    assert set(env) == {
+        "PATH", "HOME", "TMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "GOTOOLCHAIN", "CGO_ENABLED", "GOTELEMETRY",
+        "GOVCS", "GONOSUMDB", "GOPRIVATE", "GONOPROXY", "GOINSECURE", "GOFLAGS", "GOPROXY", "GOSUMDB",
+    }  # fmt: skip
+    assert env["PATH"] == "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin" and env["HOME"] == TMP
     assert args[-4:] == ["golang:1.27", "go", "test", "./..."]
 
 
@@ -258,10 +264,14 @@ func TestNoHostSecrets(t *testing.T) {
 			t.Fatalf("ESCAPE: environment variable %s=%s is visible", k, v)
 		}
 	}
-	for _, p := range []string{"/var/run/docker.sock", "/run/docker.sock", "/root/.ssh", "/home"} {
+	for _, p := range []string{"/var/run/docker.sock", "/run/docker.sock", "/root/.ssh", "/host-canary"} {
 		if _, err := os.Stat(p); err == nil {
 			t.Fatalf("ESCAPE: %s exists in the sandbox", p)
 		}
+	}
+	// The image may have its own empty /home; what matters is that no host home directory is in it.
+	if entries, err := os.ReadDir("/home"); err == nil && len(entries) > 0 {
+		t.Fatalf("ESCAPE: /home in the sandbox is not empty: %v", entries)
 	}
 }
 """
