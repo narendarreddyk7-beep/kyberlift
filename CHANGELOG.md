@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-11-14 (pre-release)
+
+### Added
+- A published container image, `ghcr.io/narendarreddyk7-beep/kyberlift`, for linux/amd64 and
+  linux/arm64, with build provenance and an SBOM. Each release builds it, starts it hardened, scans
+  the three-language example and verifies a TLS patch before anything is pushed.
+- A project website (`site/`, deployed with GitHub Pages) and a recorded walkthrough of the
+  dashboard in the README.
+- A contributing guide, a security policy, issue forms for missed detections, bugs and features,
+  and a pull request template.
 
 ### Fixed
 Found by driving the dashboard in a browser from a fresh install:

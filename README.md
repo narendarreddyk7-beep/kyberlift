@@ -4,10 +4,10 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/status-pre--release%200.2.0-F2A65A?style=flat-square" alt="status: pre-release 0.2.0">
+<img src="https://img.shields.io/badge/status-pre--release%200.3.0-F2A65A?style=flat-square" alt="status: pre-release 0.3.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
-<img src="https://img.shields.io/badge/detection-no%20false%20alarms%20in%2070%20test%20repos-6FE3C4?style=flat-square" alt="detection: no false alarms across 70 test repositories">
+<img src="https://img.shields.io/badge/detection-measured%20on%20194%20labelled%20repos-6FE3C4?style=flat-square" alt="detection: measured on 194 labelled repositories, misses published">
 <img src="https://img.shields.io/badge/pull%20requests-never%20merged%20for%20you-6C8CE8?style=flat-square" alt="pull requests are never merged for you">
 <img src="https://img.shields.io/badge/licence-MIT-8FA3C4?style=flat-square" alt="MIT licence">
 
