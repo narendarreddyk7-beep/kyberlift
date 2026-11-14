@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Changed
+- Go detection, third round: type assertions, keys from channels, nested struct fields, method
+  values, exported struct fields of other packages in the same module, `x509.ParsePKCS1PrivateKey`
+  and `ParseECPrivateKey` results, SSH `KeyExchanges` and `HostKeyAlgorithms` set by assignment or
+  in a literal, and NaCl sign. Held-out recall 0.38 (new set), precision 0.86.
 - Python detection, second round: aliases assigned once, star imports, the `Crypto`/`Cryptodome`
   fallback import, pyOpenSSL key generation, `set_ciphers`, PKCS#1 v1.5 padding passed to
   `sign`/`decrypt`, and `paramiko.SSHClient.connect` with a key. Held-out recall 0.67 (new set).

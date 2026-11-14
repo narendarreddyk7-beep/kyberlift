@@ -22,21 +22,26 @@ import (
 	"go/parser"
 	"go/token"
 	"strconv"
+	"strings"
 )
 
 // pkgFacts are type facts written down at package level, gathered from every
 // file of one package before any of them is analysed.
 type pkgFacts struct {
-	fieldType  map[string]map[string]cryptoType // struct -> field -> key type
-	embedded   map[string][]string              // struct -> embedded struct names of this package
-	alias      map[string]cryptoType            // type A = *rsa.PrivateKey
-	funcResult map[string][]cryptoType          // "f" or "T.m" -> results (zero value: not a key type)
+	fieldType   map[string]map[string]cryptoType // struct -> field -> key type
+	embedded    map[string][]string              // struct -> embedded struct names of this package
+	alias       map[string]cryptoType            // type A = *rsa.PrivateKey
+	funcResult  map[string][]cryptoType          // "f" or "T.m" -> results (zero value: not a key type)
+	fieldStruct map[string]map[string]string     // struct -> field -> struct of this package it holds
+	// Other packages of the same module, by import path. Shared by every package of one scan.
+	others map[string]*pkgFacts
 }
 
 func newPkgFacts() *pkgFacts {
 	return &pkgFacts{
 		fieldType: map[string]map[string]cryptoType{}, embedded: map[string][]string{},
 		alias: map[string]cryptoType{}, funcResult: map[string][]cryptoType{},
+		fieldStruct: map[string]map[string]string{}, others: map[string]*pkgFacts{},
 	}
 }
 
@@ -120,6 +125,14 @@ func (p *pkgFacts) addFile(src []byte) {
 					}
 					t, ok := c.typeExpr(fld.Type)
 					if !ok {
+						if inner := structName(fld.Type); inner != "" {
+							for _, name := range fld.Names {
+								if p.fieldStruct[ts.Name.Name] == nil {
+									p.fieldStruct[ts.Name.Name] = map[string]string{}
+								}
+								p.fieldStruct[ts.Name.Name][name.Name] = inner
+							}
+						}
 						continue
 					}
 					for _, name := range fld.Names {
@@ -167,6 +180,14 @@ func (p *pkgFacts) addFile(src []byte) {
 // way Go promotes fields: the shallowest depth wins, and two candidates at the
 // same depth are ambiguous and resolve to nothing.
 func (p *pkgFacts) field(structType, name string) (cryptoType, bool) {
+	if path, st, foreign := strings.Cut(structType, "\x00"); foreign {
+		// A struct of another package of the module: only its exported fields are reachable.
+		other := p.others[path]
+		if other == nil || !ast.IsExported(name) {
+			return cryptoType{}, false
+		}
+		return other.field(st, name)
+	}
 	level := []string{structType}
 	seen := map[string]bool{structType: true}
 	for depth := 0; depth < 4 && len(level) > 0; depth++ {
@@ -246,6 +267,12 @@ var constructorResults = map[string]map[string][]cryptoType{
 		"GenerateKey":    {{"crypto/ed25519", "PublicKey"}, {"crypto/ed25519", "PrivateKey"}},
 		"NewKeyFromSeed": {{"crypto/ed25519", "PrivateKey"}},
 	},
+	// x509 parse functions with a single documented key type. ParsePKCS8PrivateKey and
+	// ParsePKIXPublicKey return any and are not listed.
+	"crypto/x509": {
+		"ParsePKCS1PrivateKey": {{"crypto/rsa", "PrivateKey"}},
+		"ParseECPrivateKey":    {{"crypto/ecdsa", "PrivateKey"}},
+	},
 	"crypto/mlkem": {
 		"GenerateKey768":          {{"crypto/mlkem", "DecapsulationKey768"}},
 		"GenerateKey1024":         {{"crypto/mlkem", "DecapsulationKey1024"}},
@@ -295,7 +322,87 @@ func (c *fileCtx) typeExpr(e ast.Expr) (cryptoType, bool) {
 	}
 }
 
-// elemTypeExpr reads the key type held by a slice, array or map type.
+// fieldStructOf names the struct held by a field, following embedded structs
+// the same way field does. Foreign structs are followed one package deep.
+func (p *pkgFacts) fieldStructOf(structType, name string) string {
+	if path, st, foreign := strings.Cut(structType, "\x00"); foreign {
+		other := p.others[path]
+		if other == nil || !ast.IsExported(name) {
+			return ""
+		}
+		inner := other.fieldStructOf(st, name)
+		if inner == "" || strings.Contains(inner, "\x00") {
+			return ""
+		}
+		return path + "\x00" + inner
+	}
+	level := []string{structType}
+	seen := map[string]bool{structType: true}
+	for depth := 0; depth < 4 && len(level) > 0; depth++ {
+		var found []string
+		var next []string
+		for _, st := range level {
+			if inner, ok := p.fieldStruct[st][name]; ok {
+				found = append(found, inner)
+			}
+			for _, e := range p.embedded[st] {
+				if !seen[e] {
+					seen[e] = true
+					next = append(next, e)
+				}
+			}
+		}
+		if len(found) == 1 {
+			return found[0]
+		}
+		if len(found) > 1 {
+			return ""
+		}
+		level = next
+	}
+	return ""
+}
+
+// structRef names a struct type written in this file: "T" for one of this
+// package, "import/path\x00T" for one of another package of the module.
+func (c *fileCtx) structRef(e ast.Expr) string {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	if name := structName(e); name != "" {
+		return name
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg, ok := c.pkgOf(sel.X)
+	if !ok || c.facts.others[pkg] == nil {
+		return ""
+	}
+	return pkg + "\x00" + sel.Sel.Name
+}
+
+// structOf names the struct type of an expression: a variable of a struct type,
+// or a struct-typed field of one (s.keys).
+func (c *fileCtx) structOf(e ast.Expr) string {
+	switch x := unparen(e).(type) {
+	case *ast.Ident:
+		if x.Obj == nil {
+			return ""
+		}
+		return c.recvType[x.Obj]
+	case *ast.SelectorExpr:
+		base := c.structOf(x.X)
+		if base == "" {
+			return ""
+		}
+		return c.facts.fieldStructOf(base, x.Sel.Name)
+	}
+	return ""
+}
+
+// elemTypeExpr reads the key type held by a slice, array, map or channel type.
 func (c *fileCtx) elemTypeExpr(e ast.Expr) (cryptoType, bool) {
 	switch x := unparen(e).(type) {
 	case *ast.ArrayType:
@@ -304,6 +411,8 @@ func (c *fileCtx) elemTypeExpr(e ast.Expr) (cryptoType, bool) {
 		return c.typeExpr(x.Value)
 	case *ast.Ellipsis:
 		return c.typeExpr(x.Elt)
+	case *ast.ChanType:
+		return c.typeExpr(x.Value)
 	}
 	return cryptoType{}, false
 }
@@ -315,7 +424,9 @@ func (c *fileCtx) declare(names []*ast.Ident, typ ast.Expr) {
 	}
 	t, isKey := c.typeExpr(typ)
 	elem, isContainer := c.elemTypeExpr(typ)
-	st := structName(typ)
+	_, isChan := unparen(typ).(*ast.ChanType)
+	st := c.structRef(typ)
+	ssh := c.isSSHConfigType(typ)
 	for _, n := range names {
 		if n.Obj == nil {
 			continue
@@ -325,6 +436,11 @@ func (c *fileCtx) declare(names []*ast.Ident, typ ast.Expr) {
 			c.symType[n.Obj] = t
 		case isContainer:
 			c.symElem[n.Obj] = elem
+			if isChan {
+				c.symChan[n.Obj] = true
+			}
+		case ssh:
+			c.sshVar[n.Obj] = true
 		case st != "":
 			c.recvType[n.Obj] = st
 		}
@@ -379,7 +495,11 @@ func (c *fileCtx) indexTypes() {
 			}
 		case *ast.RangeStmt:
 			// for _, k := range keys: the value variable takes the element type.
-			if id, ok := x.Value.(*ast.Ident); ok && id.Obj != nil {
+			v := x.Value
+			if src, ok := unparen(x.X).(*ast.Ident); ok && src.Obj != nil && c.symChan[src.Obj] {
+				v = x.Key // for k := range ch: the only variable is the element
+			}
+			if id, ok := v.(*ast.Ident); ok && id.Obj != nil {
 				if t, ok := c.exprElem(x.X); ok {
 					c.symType[id.Obj] = t
 				}
@@ -408,7 +528,9 @@ func (c *fileCtx) bind(obj *ast.Object, rhs []ast.Expr, i, n int) {
 		e = unparen(u.X)
 	}
 	if lit, ok := e.(*ast.CompositeLit); ok && lit.Type != nil {
-		if st := structName(lit.Type); st != "" {
+		if c.isSSHConfigType(lit.Type) {
+			c.sshVar[obj] = true
+		} else if st := c.structRef(lit.Type); st != "" {
 			c.recvType[obj] = st
 		}
 	}
@@ -441,9 +563,20 @@ func (c *fileCtx) valueType(rhs []ast.Expr, i, n int) (cryptoType, bool) {
 	if len(rhs) != 1 {
 		return cryptoType{}, false
 	}
-	// k, ok := keys[id]
-	if ix, isIndex := unparen(rhs[0]).(*ast.IndexExpr); isIndex && i == 0 && n == 2 {
-		return c.exprElem(ix.X)
+	// k, ok := keys[id]   k, ok := v.(*rsa.PrivateKey)   k, ok := <-ch
+	if i == 0 && n == 2 {
+		switch x := unparen(rhs[0]).(type) {
+		case *ast.IndexExpr:
+			return c.exprElem(x.X)
+		case *ast.TypeAssertExpr:
+			if x.Type != nil {
+				return c.typeExpr(x.Type)
+			}
+		case *ast.UnaryExpr:
+			if x.Op == token.ARROW {
+				return c.exprElem(x.X)
+			}
+		}
 	}
 	call, ok := unparen(rhs[0]).(*ast.CallExpr)
 	if !ok {
@@ -503,17 +636,22 @@ func (c *fileCtx) exprType(e ast.Expr) (cryptoType, bool) {
 		t, ok := c.symType[x.Obj]
 		return t, ok
 	case *ast.UnaryExpr:
+		if x.Op == token.ARROW {
+			return c.exprElem(x.X) // <-ch
+		}
 		return c.exprType(x.X)
-	case *ast.SelectorExpr:
-		// A field of the receiver, such as i.key.
-		id, ok := unparen(x.X).(*ast.Ident)
-		if !ok || id.Obj == nil {
+	case *ast.TypeAssertExpr:
+		if x.Type == nil { // v.(type) in a type switch
 			return cryptoType{}, false
 		}
-		if st, ok := c.recvType[id.Obj]; ok {
-			return c.facts.field(st, x.Sel.Name)
+		return c.typeExpr(x.Type)
+	case *ast.SelectorExpr:
+		// A field of a struct value, such as s.key or s.keys.signing.
+		st := c.structOf(x.X)
+		if st == "" {
+			return cryptoType{}, false
 		}
-		return cryptoType{}, false
+		return c.facts.field(st, x.Sel.Name)
 	case *ast.IndexExpr:
 		return c.exprElem(x.X)
 	case *ast.CallExpr:

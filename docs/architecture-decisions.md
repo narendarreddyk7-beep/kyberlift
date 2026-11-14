@@ -434,3 +434,20 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Each language's held-out set moved to its development set after this round; new held-out sets
   were written and scored once (Python 0.67, Java 0.59 recall). Not tuned against.
 
+## ADR-030 — Third Go detection round: struct paths and packages of one module
+* Still parse-only. The scan now reads the `module` line of each `go.mod` in the tree (a simple line
+  parser, not `x/mod`) to give every directory an import path, so a struct declared in one package
+  and used in another of the same module has its exported fields resolved. Packages of other
+  modules, and anything outside the scanned tree, are still not resolved; unexported fields of other
+  packages are never followed.
+* Struct-typed fields are recorded as facts, so a path such as `s.keys.signing` is followed, with
+  the same promotion rules as embedded fields.
+* Type assertions to a concrete key type, channel receives and `range` over a channel resolve the
+  key type. A type switch does not: `go/ast` gives each clause's variable its own scope, which the
+  analyzer does not model, and that is accepted.
+* A method taken as a value on a key of known type is reported where it is taken; the call through
+  the value is not traced.
+* Only the two `x509` parse functions with one documented key type are listed; the ones returning
+  `any` stay unresolved.
+* The held-out set was rotated again and the new one scored once: precision 0.86, recall 0.38.
+

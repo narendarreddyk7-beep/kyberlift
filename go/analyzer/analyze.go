@@ -97,7 +97,9 @@ type fileCtx struct {
 
 	// Syntactic types of cryptographic key values (types.go).
 	symType  map[*ast.Object]cryptoType
-	symElem  map[*ast.Object]cryptoType // slice, array or map variable -> key type it holds
+	symElem  map[*ast.Object]cryptoType // slice, array, map or channel variable -> key type it holds
+	symChan  map[*ast.Object]bool       // the symElem entry is a channel
+	sshVar   map[*ast.Object]bool       // variable holding an x/crypto/ssh Config, ClientConfig or ServerConfig
 	recvType map[*ast.Object]string     // variable of a struct type of this package -> struct name
 	facts    *pkgFacts                  // structs, aliases and function results of the whole package
 	dotPaths []string                   // dot-imported paths, in source order
@@ -113,6 +115,7 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 		objBinds: map[*ast.Object]int{}, fieldSets: map[*ast.Object][]fieldSet{},
 		pkgVars: map[*ast.CompositeLit]pkgVar{}, curveVars: map[*ast.Object]*ast.CompositeLit{},
 		symType: map[*ast.Object]cryptoType{}, symElem: map[*ast.Object]cryptoType{},
+		symChan: map[*ast.Object]bool{}, sshVar: map[*ast.Object]bool{},
 		recvType: map[*ast.Object]string{}, facts: facts,
 	}
 	c.imports, c.hasPath, c.dotPaths = importsOf(f)
@@ -448,6 +451,7 @@ func (c *fileCtx) visitDotCall(call *ast.CallExpr, id *ast.Ident) {
 func (c *fileCtx) visitSelector(sel *ast.SelectorExpr) {
 	pkg, ok := c.pkgOf(sel.X)
 	if !ok {
+		c.visitMethodValue(sel)
 		return
 	}
 	c.usedPath[pkg] = true
@@ -777,6 +781,22 @@ func (c *fileCtx) resolveReceiver(x ast.Expr) receiver {
 }
 
 func (c *fileCtx) visitAssign(as *ast.AssignStmt) {
+	if c.hasPath[sshPath] && len(as.Lhs) == len(as.Rhs) {
+		for i, lhs := range as.Lhs {
+			sel, ok := lhs.(*ast.SelectorExpr)
+			if !ok {
+				continue
+			}
+			// cfg.KeyExchanges = ..., or cfg.Config.KeyExchanges = ... on a ClientConfig.
+			base := unparen(sel.X)
+			if inner, ok := base.(*ast.SelectorExpr); ok && inner.Sel.Name == "Config" {
+				base = unparen(inner.X)
+			}
+			if id, ok := base.(*ast.Ident); ok && id.Obj != nil && c.sshVar[id.Obj] {
+				c.emitSSHField(as, sel.Sel.Name, as.Rhs[i], "AST_ASSIGNMENT")
+			}
+		}
+	}
 	if !c.hasPath["crypto/tls"] || len(as.Lhs) != len(as.Rhs) {
 		return
 	}
@@ -1117,6 +1137,32 @@ func (c *fileCtx) emitCipherSuite(sel *ast.SelectorExpr, kex, auth string) {
 
 const sshPath = "golang.org/x/crypto/ssh"
 
+// visitMethodValue reports k.Sign taken as a value (not called) on a key whose
+// type is known. A call k.Sign(...) is handled by visitCall, which runs first.
+func (c *fileCtx) visitMethodValue(sel *ast.SelectorExpr) {
+	if c.handled[sel] {
+		return
+	}
+	t, ok := c.exprType(sel.X)
+	if !ok {
+		return
+	}
+	r, ok := methodOps[t][sel.Sel.Name]
+	if !ok {
+		return
+	}
+	c.handled[sel] = true
+	c.emitSymbol(sel, t.Path, t.Name+"."+sel.Sel.Name, r, KindConfirmedCall, "AST_METHOD_VALUE", "HIGH",
+		[]string{fmt.Sprintf("The method is taken as a value on a %s.%s; it runs wherever that value is called.", t.Path, t.Name)})
+}
+
+func (c *fileCtx) isSSHConfigType(e ast.Expr) bool {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	return c.isSSHConfig(unparen(e))
+}
+
 func (c *fileCtx) isSSHConfig(e ast.Expr) bool {
 	sel, ok := e.(*ast.SelectorExpr)
 	if !ok {
@@ -1136,32 +1182,70 @@ func (c *fileCtx) visitSSHConfig(lit *ast.CompositeLit) {
 		if !ok {
 			continue
 		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok || key.Name != "KeyExchanges" {
-			continue
+		if key, ok := kv.Key.(*ast.Ident); ok {
+			c.emitSSHField(kv, key.Name, kv.Value, "AST_COMPOSITE_LITERAL")
 		}
+	}
+}
+
+// sshStrings reads a []string{"a", "b"} literal.
+func sshStrings(e ast.Expr) ([]string, bool) {
+	list, ok := unparen(e).(*ast.CompositeLit)
+	if !ok || len(list.Elts) == 0 {
+		return nil, false
+	}
+	var names []string
+	for _, el := range list.Elts {
+		bl, ok := el.(*ast.BasicLit)
+		if !ok || bl.Kind != token.STRING {
+			return nil, false
+		}
+		v, err := strconv.Unquote(bl.Value)
+		if err != nil {
+			return nil, false
+		}
+		names = append(names, v)
+	}
+	return names, true
+}
+
+// emitSSHField reports KeyExchanges and HostKeyAlgorithms, whether set in a
+// literal or assigned to a variable known to hold an SSH configuration.
+func (c *fileCtx) emitSSHField(at ast.Node, field string, value ast.Expr, evidence string) {
+	switch field {
+	case "KeyExchanges":
+		c.emitSSHKex(at, value, evidence)
+	case "HostKeyAlgorithms":
+		attrs := map[string]any{}
+		conf, alg := "HIGH", "SSH host key algorithms (not statically resolved)"
+		if names, ok := sshStrings(value); ok {
+			attrs["host_key_algorithms"] = names
+			alg = "SSH host key algorithms: " + strings.Join(names, ", ")
+		} else {
+			attrs["host_key_algorithms_unresolved"] = true
+			conf = "LOW"
+		}
+		start, end := c.fset.Position(at.Pos()), c.fset.Position(at.End())
+		c.hitPath[sshPath] = true
+		c.out = append(c.out, Finding{
+			RuleID: "go-ssh-hostkey-algorithms", FilePath: c.rel,
+			StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
+			Algorithm: alg, Purpose: PurposeDigitalSignature, Library: sshPath,
+			Symbol: sshPath + ".ClientConfig.HostKeyAlgorithms", Operation: "host-key-algorithm-selection",
+			DetectionKind: KindConfiguration, EvidenceType: evidence,
+			Snippet: c.snippet(start.Line, end.Line), Confidence: conf, Attributes: attrs,
+			Assumptions: []string{"These are the signature algorithms accepted for the server's host key."},
+		})
+	}
+}
+
+func (c *fileCtx) emitSSHKex(at ast.Node, value ast.Expr, evidence string) {
+	{
 		attrs := map[string]any{}
 		conf := "HIGH"
 		alg := "SSH key exchange (algorithms not statically resolved)"
-		var names []string
-		resolved := false
-		if list, ok := unparen(kv.Value).(*ast.CompositeLit); ok {
-			resolved = true
-			for _, e := range list.Elts {
-				bl, ok := e.(*ast.BasicLit)
-				if !ok || bl.Kind != token.STRING {
-					resolved = false
-					break
-				}
-				v, err := strconv.Unquote(bl.Value)
-				if err != nil {
-					resolved = false
-					break
-				}
-				names = append(names, v)
-			}
-		}
-		if resolved && len(names) > 0 {
+		names, resolved := sshStrings(value)
+		if resolved {
 			pq := false
 			classical := false
 			for _, n := range names {
@@ -1177,17 +1261,17 @@ func (c *fileCtx) visitSSHConfig(lit *ast.CompositeLit) {
 			alg = "SSH key exchange: " + strings.Join(names, ", ")
 		} else {
 			attrs["key_exchanges_unresolved"] = true
-			attrs["key_exchanges_expr"] = c.exprText(kv.Value)
+			attrs["key_exchanges_expr"] = c.exprText(value)
 			conf = "LOW"
 		}
-		start, end := c.fset.Position(kv.Pos()), c.fset.Position(kv.End())
+		start, end := c.fset.Position(at.Pos()), c.fset.Position(at.End())
 		c.hitPath[sshPath] = true
 		c.out = append(c.out, Finding{
 			RuleID: "go-ssh-kex", FilePath: c.rel,
 			StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
 			Algorithm: alg, Purpose: PurposeKeyEstablishment, Library: sshPath,
 			Symbol: sshPath + ".Config.KeyExchanges", Operation: "key-exchange-selection",
-			DetectionKind: KindConfiguration, EvidenceType: "AST_COMPOSITE_LITERAL",
+			DetectionKind: KindConfiguration, EvidenceType: evidence,
 			Snippet: c.snippet(start.Line, end.Line), Confidence: conf,
 			Attributes:  attrs,
 			Assumptions: []string{"The algorithm actually negotiated also depends on what the remote peer offers."},

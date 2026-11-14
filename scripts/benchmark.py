@@ -183,21 +183,25 @@ expression the scanner does not evaluate is the right answer, and is labelled as
 **held-out** (`tests/benchmark/held-out`) is the current probe: written after the latest detection
 round, scored once, and never used to change a rule. It is the only honest measure here — but it is
 a *probe*, not a sample of real code: every case was chosen because it looked likely to defeat the
-scanner (type assertions, keys from channels, nested struct fields, types from another package,
-method values, and library fields with no rule). Its recall is therefore a lower bound, well below
-what the same scanner scores on ordinary code.
+scanner (type switches, generics, closures, functions and interfaces of other packages, structs held
+in maps and slices, double pointers, and group lists built with `append`). Its recall is therefore
+a lower bound, well below what the same scanner scores on ordinary code.
 
-The held-out set is replaced each round. The previous probe scored recall 0.40 when it was new; the
-scanner was then improved until it found everything in it, and it was moved to the regression set,
-as the probe before it had been. The current probe, below, again finds most of its cases missed. In other words, each
-round closes the gaps it measured and the next probe finds new ones: the number that describes this
-scanner on unfamiliar code is the held-out recall, not the regression score.
+The held-out set is replaced each round. The three earlier probes scored recall 0.40, 0.40 and
+0.36 when they were new; each time the scanner was then improved until it found everything in the
+probe, and the probe was moved to the regression set. The current probe scores 0.38. Each round
+closes the gaps it measured and the next probe finds new ones: the number that describes this
+scanner on unfamiliar code is the held-out recall, not the regression score. Its one false alarm
+is a "cannot tell": a group list built with `append` is reported as "not statically resolved"
+where a reviewer can see that it is classical.
 
-**regression** (`tests/benchmark/cases`) holds the two earlier probes. The rules were changed to
+**regression** (`tests/benchmark/cases`) holds the three earlier probes. The rules were changed to
 fit them (method and interface resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points,
 JWT signing methods; then types shared across the files of a package, embedded fields, aliases,
-keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH), so it
-no longer measures anything new; it guards against regressions.
+keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH; then type
+assertions, channels, nested struct fields, method values, struct fields of other packages of the
+same module, `x509.Parse*` results, SSH fields set by assignment, SSH host key algorithms and NaCl
+sign), so it no longer measures anything new; it guards against regressions.
 
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.

@@ -208,6 +208,70 @@ func f() { _ = ssh.ClientConfig{User: "u", Auth: []ssh.AuthMethod{ssh.Password("
 		{"a KeyExchanges field of an unrelated type", `package p
 import "example.test/other"
 var c = other.Config{KeyExchanges: []string{"curve25519-sha256"}}`, ""},
+		{"type assertion", `package p
+import "crypto/rsa"
+func f(v any) { k := v.(*rsa.PrivateKey); k.Sign(nil, nil, nil) }`, "go-rsa-sign"},
+		{"type assertion with comma-ok", `package p
+import "crypto/ecdsa"
+func f(v any) { if k, ok := v.(*ecdsa.PrivateKey); ok { k.Sign(nil, nil, nil) } }`, "go-ecdsa-sign"},
+		{"assertion to an interface says nothing", `package p
+import ("crypto"; "crypto/rsa")
+var _ *rsa.PrivateKey
+func f(v any) { s := v.(crypto.Signer); s.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"type switch is not resolved", `package p
+import "crypto/rsa"
+func f(v any) { switch k := v.(type) { case *rsa.PrivateKey: k.Sign(nil, nil, nil) } }`, "go-import-only"},
+		{"received from a channel", `package p
+import "crypto/ed25519"
+func f(ch <-chan ed25519.PrivateKey) { k := <-ch; k.Sign(nil, nil, nil) }`, "go-ed25519-sign"},
+		{"ranged over a channel", `package p
+import "crypto/rsa"
+func f(ch chan *rsa.PrivateKey) { for k := range ch { k.Sign(nil, nil, nil) } }`, "go-rsa-sign"},
+		{"channel of something else", `package p
+import "crypto/rsa"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+var _ rsa.PublicKey
+func f(ch chan other) { k := <-ch; k.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"nested struct field", `package p
+import "crypto/ecdsa"
+type keys struct{ signing *ecdsa.PrivateKey }
+type S struct{ k keys }
+func (s *S) f() { s.k.signing.Sign(nil, nil, nil) }`, "go-ecdsa-sign"},
+		{"nested field of a struct that has no such field", `package p
+import "crypto/ecdsa"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+type keys struct{ signing other }
+type S struct{ k keys; e *ecdsa.PrivateKey }
+func (s *S) f() { s.k.signing.Sign(nil, nil, nil) }`, "go-import-only"},
+		{"method value", `package p
+import "crypto/rsa"
+func f(k *rsa.PrivateKey) { sign := k.Sign; _ = sign }`, "go-rsa-sign"},
+		{"method value of something else", `package p
+import "crypto/rsa"
+var _ rsa.PublicKey
+type other struct{}
+func (other) Sign() {}
+func f(o other) { s := o.Sign; _ = s }`, "go-import-only"},
+		{"x509 parse with a single documented key type", `package p
+import "crypto/x509"
+func f(der []byte) { k, _ := x509.ParsePKCS1PrivateKey(der); k.Sign(nil, nil, nil) }`, "go-import-only,go-rsa-sign"},
+		{"x509 parse that returns any is not resolved", `package p
+import "crypto/x509"
+type signer interface{ Sign(a, b, c any) }
+func f(der []byte) { k, _ := x509.ParsePKCS8PrivateKey(der); k.(signer).Sign(nil, nil, nil) }`, "go-import-only"},
+		{"ssh fields set by assignment", `package p
+import "golang.org/x/crypto/ssh"
+func f() { c := &ssh.ClientConfig{}; c.KeyExchanges = []string{"curve25519-sha256"}; c.HostKeyAlgorithms = []string{"ssh-ed25519"} }`, "go-ssh-kex,go-ssh-hostkey-algorithms"},
+		{"ssh-looking field of another type", `package p
+import "golang.org/x/crypto/ssh"
+type mine struct{ KeyExchanges []string }
+var _ ssh.Signer
+func f() { m := mine{}; m.KeyExchanges = []string{"curve25519-sha256"} }`, "go-import-only"},
+		{"nacl sign", `package p
+import "golang.org/x/crypto/nacl/sign"
+func f(k *[64]byte) { sign.Sign(nil, nil, k) }`, "go-nacl-sign"},
 		{"versioned import path default name", `package p
 import "example.test/lib/v2"
 func f() { lib.Do() }`, ""},
@@ -554,6 +618,41 @@ func TestTypesDeclaredInAnotherFileOfThePackage(t *testing.T) {
 	// Same struct name in another directory, with a field that is not a key: facts must not leak across.
 	write("other/keys.go", "package other\ntype local struct{}\nfunc (local) Sign(a, b, c any) {}\ntype Vault struct{ signing local }\n")
 	write("other/sign.go", "package other\nfunc (v Vault) Sign(d []byte) { v.signing.Sign(nil, d, nil) }\n")
+	rep, err := scan(dir, options{maxFileSize: 1 << 20, maxFiles: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rep.Findings {
+		if f.RuleID != "go-import-only" {
+			got = append(got, f.FilePath+":"+f.RuleID)
+		}
+	}
+	if strings.Join(got, ",") != "app/sign.go:go-rsa-sign" {
+		t.Fatalf("findings = %v", got)
+	}
+}
+
+func TestStructFieldsAcrossPackagesOfOneModule(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, src string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.test/m // comment\n\ngo 1.24\n")
+	write("keys/vault.go", "package keys\nimport \"crypto/rsa\"\ntype Vault struct{ Signing *rsa.PrivateKey; inner *rsa.PrivateKey }\n")
+	write("app/sign.go", "package app\nimport \"example.test/m/keys\"\nfunc F(v *keys.Vault) { v.Signing.Sign(nil, nil, nil) }\n")
+	// An unexported field cannot be reached from another package.
+	write("app/hidden.go", "package app\nimport \"example.test/m/keys\"\nfunc G(v keys.Vault) { v.inner.Sign(nil, nil, nil) }\n")
+	// A package of another module with the same tail is not the same package.
+	write("other/go.mod", "module example.test/other\n\ngo 1.24\n")
+	write("other/keys/vault.go", "package keys\ntype s struct{}\nfunc (s) Sign(a, b, c any) {}\ntype Vault struct{ Signing s }\n")
+	write("other/app/sign.go", "package app\nimport \"example.test/other/keys\"\nfunc F(v *keys.Vault) { v.Signing.Sign(nil, nil, nil) }\n")
 	rep, err := scan(dir, options{maxFileSize: 1 << 20, maxFiles: 100})
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -177,6 +178,21 @@ func scan(root string, opt options) (*Report, error) {
 		}
 		facts[keys[i]].addFile(sf.src)
 	}
+	// Packages of the same module see each other's struct fields by import path.
+	others := map[string]*pkgFacts{}
+	mods := map[string]string{} // directory -> module path ("" when none)
+	for key, f := range facts {
+		dir, pkg, _ := strings.Cut(key, "\x00")
+		if pkg == "" || strings.HasSuffix(pkg, "_test") {
+			continue
+		}
+		if ip := importPathOf(abs, dir, mods); ip != "" {
+			others[ip] = f
+		}
+	}
+	for _, f := range facts {
+		f.others = others
+	}
 	for i, sf := range accepted {
 		res := analyzeInPackage(sf.rel, sf.src, facts[keys[i]])
 		if res.ParseError != "" {
@@ -319,4 +335,50 @@ func main() {
 		fmt.Fprintln(os.Stderr, "kyberlift-go-analyzer:", err)
 		os.Exit(3)
 	}
+}
+
+// importPathOf derives the import path of a directory from the nearest go.mod
+// at or above it, inside the scanned tree. It returns "" when there is none.
+func importPathOf(root, dir string, cache map[string]string) string {
+	for d := dir; ; d = path.Dir(d) {
+		mod, seen := cache[d]
+		if !seen {
+			mod = moduleLine(filepath.Join(root, filepath.FromSlash(d), "go.mod"))
+			cache[d] = mod
+		}
+		if mod != "" {
+			rel := strings.TrimPrefix(strings.TrimPrefix(dir, d), "/")
+			if d == "." {
+				rel = strings.TrimPrefix(dir, ".")
+				rel = strings.TrimPrefix(rel, "/")
+			}
+			if rel == "" {
+				return mod
+			}
+			return mod + "/" + rel
+		}
+		if d == "." || d == "/" || d == "" {
+			return ""
+		}
+	}
+}
+
+// moduleLine reads the module path from a go.mod file without a full parser.
+func moduleLine(file string) string {
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return ""
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "module"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+			mod := strings.Trim(strings.TrimSpace(strings.SplitN(rest, "//", 2)[0]), `"`)
+			return mod
+		}
+	}
+	return ""
 }

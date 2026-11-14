@@ -225,6 +225,25 @@ _STATIC["go-ssh-publickey-auth"] = Classification(
     "is a separate, more urgent question.",
     MigrationStatus.NEEDS_CONTEXT,
 )
+_STATIC["go-nacl-sign"] = Classification(
+    QV,
+    RiskLevel.MEDIUM,
+    "NaCl sign is Ed25519, a classical signature: forgery needs a quantum computer while the signature "
+    "is still relied upon.",
+    "NaCl sign (Ed25519) keys are generated or messages are signed or verified.",
+    _SIG_NEXT,
+)
+_STATIC["go-ssh-hostkey-algorithms"] = Classification(
+    QV,
+    RiskLevel.MEDIUM,
+    "SSH host key algorithms are the signatures the client accepts to authenticate the server; every one "
+    "golang.org/x/crypto/ssh supports is classical. Forgery needs a quantum computer at the time of the "
+    "connection, so recorded sessions are not exposed by this.",
+    "An SSH client restricts which host key signature algorithms it accepts.",
+    "No post-quantum SSH host key algorithm is standardised yet; track OpenSSH and x/crypto/ssh. The "
+    "session's key exchange is a separate, more urgent question. No automated recipe; expert review required.",
+    MigrationStatus.NEEDS_CONTEXT,
+)
 _STATIC["go-tls-cipher-suite"] = Classification(
     QV,
     RiskLevel.HIGH,

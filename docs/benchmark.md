@@ -19,21 +19,25 @@ expression the scanner does not evaluate is the right answer, and is labelled as
 **held-out** (`tests/benchmark/held-out`) is the current probe: written after the latest detection
 round, scored once, and never used to change a rule. It is the only honest measure here — but it is
 a *probe*, not a sample of real code: every case was chosen because it looked likely to defeat the
-scanner (type assertions, keys from channels, nested struct fields, types from another package,
-method values, and library fields with no rule). Its recall is therefore a lower bound, well below
-what the same scanner scores on ordinary code.
+scanner (type switches, generics, closures, functions and interfaces of other packages, structs held
+in maps and slices, double pointers, and group lists built with `append`). Its recall is therefore
+a lower bound, well below what the same scanner scores on ordinary code.
 
-The held-out set is replaced each round. The previous probe scored recall 0.40 when it was new; the
-scanner was then improved until it found everything in it, and it was moved to the regression set,
-as the probe before it had been. The current probe, below, again finds most of its cases missed. In other words, each
-round closes the gaps it measured and the next probe finds new ones: the number that describes this
-scanner on unfamiliar code is the held-out recall, not the regression score.
+The held-out set is replaced each round. The three earlier probes scored recall 0.40, 0.40 and
+0.36 when they were new; each time the scanner was then improved until it found everything in the
+probe, and the probe was moved to the regression set. The current probe scores 0.38. Each round
+closes the gaps it measured and the next probe finds new ones: the number that describes this
+scanner on unfamiliar code is the held-out recall, not the regression score. Its one false alarm
+is a "cannot tell": a group list built with `append` is reported as "not statically resolved"
+where a reviewer can see that it is classical.
 
-**regression** (`tests/benchmark/cases`) holds the two earlier probes. The rules were changed to
+**regression** (`tests/benchmark/cases`) holds the three earlier probes. The rules were changed to
 fit them (method and interface resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points,
 JWT signing methods; then types shared across the files of a package, embedded fields, aliases,
-keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH), so it
-no longer measures anything new; it guards against regressions.
+keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH; then type
+assertions, channels, nested struct fields, method values, struct fields of other packages of the
+same module, `x509.Parse*` results, SSH fields set by assignment, SSH host key algorithms and NaCl
+sign), so it no longer measures anything new; it guards against regressions.
 
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
@@ -59,8 +63,8 @@ independent reviewer; the repositories are small and synthetic.
 <!-- counts:begin -->
 | Set | Repositories | Labelled findings | True positives | False positives | False negatives | Precision | Recall |
 |---|---|---|---|---|---|---|---|
-| held-out | 14 | 14 | 5 | 0 | 9 | 1.00 | 0.36 |
-| regression | 50 | 66 | 66 | 0 | 0 | 1.00 | 1.00 |
+| held-out | 14 | 16 | 6 | 1 | 10 | 0.86 | 0.38 |
+| regression | 64 | 80 | 80 | 0 | 0 | 1.00 | 1.00 |
 | fixtures | 20 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
 | python-held-out | 16 | 15 | 10 | 0 | 5 | 1.00 | 0.67 |
 | python | 32 | 35 | 35 | 0 | 0 | 1.00 | 1.00 |
@@ -73,26 +77,27 @@ independent reviewer; the repositories are small and synthetic.
 |---|---|---|---|
 | `go-ecdh-agree` | 1 | 0 | 0 |
 | `go-ecdh-curve` | 1 | 0 | 0 |
-| `go-ecdsa-sign` | 0 | 0 | 2 |
+| `go-ecdsa-sign` | 2 | 0 | 3 |
+| `go-ed25519-keygen` | 0 | 0 | 1 |
 | `go-ed25519-sign` | 0 | 0 | 1 |
-| `go-nacl-sign` | 0 | 0 | 1 |
-| `go-rsa-keygen` | 1 | 0 | 0 |
-| `go-rsa-sign` | 1 | 0 | 3 |
-| `go-ssh-hostkey-algorithms` | 0 | 0 | 1 |
-| `go-ssh-kex` | 0 | 0 | 1 |
-| `go-tls-explicit-classical-groups` | 1 | 0 | 0 |
+| `go-rsa-sign` | 0 | 0 | 4 |
+| `go-tls-explicit-classical-groups` | 1 | 0 | 1 |
+| `go-tls-unresolved-groups` | 0 | 1 | 0 |
+| `go-x509-create` | 1 | 0 | 0 |
 
 ### held-out set, every miss and every false alarm
 
-- missed `go-ed25519-sign` in `key-from-channel/worker.go:10`
-- missed `go-rsa-sign` in `key-from-x509-parse/load.go:15`
-- missed `go-ecdsa-sign` in `method-value/bound.go:11`
-- missed `go-nacl-sign` in `nacl-sign/signed.go:7`
-- missed `go-ecdsa-sign` in `nested-struct-field/nested.go:16`
-- missed `go-ssh-hostkey-algorithms` in `ssh-hostkey-algorithms/hostkeys.go:10`
-- missed `go-ssh-kex` in `ssh-kex-assigned/server.go:8`
-- missed `go-rsa-sign` in `type-assertion/unwrap.go:11`
-- missed `go-rsa-sign` in `type-in-another-package/app/sign.go:10`
+- missed `go-ed25519-keygen` in `closure-returning-a-key/closure.go:9`
+- missed `go-ed25519-sign` in `closure-returning-a-key/closure.go:10`
+- missed `go-rsa-sign` in `function-of-another-package/app/sign.go:10`
+- missed `go-ecdsa-sign` in `generic-holder/box.go:14`
+- missed `go-rsa-sign` in `interface-method-result/store.go:14`
+- missed `go-ecdsa-sign` in `key-behind-a-pointer-to-pointer/pp.go:9`
+- missed `go-rsa-sign` in `key-in-a-slice-of-structs/ring.go:14`
+- missed `go-ecdsa-sign` in `struct-in-a-map/registry.go:13`
+- missed `go-tls-explicit-classical-groups` in `tls-groups-appended/groups.go:9`
+- false alarm `go-tls-unresolved-groups` in `tls-groups-appended/groups.go:9`
+- missed `go-rsa-sign` in `type-switch/switch.go:12`
 
 ### python-held-out set, by rule
 
@@ -153,9 +158,9 @@ between machines and runs, so `--check` ignores it).
 | Set | Total | Median | Slowest |
 |---|---|---|---|
 | held-out | 0.03 s | 2 ms | 3 ms |
-| regression | 0.12 s | 2 ms | 4 ms |
-| fixtures | 0.04 s | 2 ms | 2 ms |
-| python-held-out | 0.04 s | 2 ms | 3 ms |
-| python | 0.07 s | 2 ms | 3 ms |
-| java-held-out | 0.03 s | 2 ms | 3 ms |
-| java | 0.07 s | 2 ms | 3 ms |
+| regression | 0.20 s | 3 ms | 6 ms |
+| fixtures | 0.06 s | 3 ms | 5 ms |
+| python-held-out | 0.05 s | 3 ms | 6 ms |
+| python | 0.09 s | 3 ms | 4 ms |
+| java-held-out | 0.04 s | 3 ms | 3 ms |
+| java | 0.08 s | 3 ms | 4 ms |

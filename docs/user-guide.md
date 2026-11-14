@@ -31,12 +31,15 @@ Intra-file tracking only: a `CurvePreferences` or `MaxVersion` assignment is lin
 literal when the variable is bound once in the same file; aliases and other files are not followed.
 Types are read off the source, never inferred by a type checker, so a key method such as
 `key.Sign(...)` is resolved only when the type is written down somewhere in the same package and
-directory: a parameter, a declaration, a struct field (including embedded structs), a type alias,
-a method receiver, the element type of a slice or map, the declared result of a function in the
-package, or the documented result of a constructor. Not resolved: types from another package, type
-assertions, values received from channels, nested non-embedded struct fields, method values and
-generics. Also not covered: `tls.Config` values built without a composite literal; SSH defaults
-and SSH fields set by assignment; dependencies and vendored code; runtime configuration. Skipped:
+directory: a parameter, a declaration, a struct field (including embedded and nested structs, and
+exported fields of structs in other packages of the same module), a type alias, a method receiver,
+the element type of a slice, map or channel, a type assertion, the declared result of a function in
+the package, or the documented result of a constructor or of `x509.ParsePKCS1PrivateKey` and
+`ParseECPrivateKey`. A method taken as a value (`sign := key.Sign`) is reported too. Not resolved:
+type switches, generics, closures, functions and interface methods of other packages, structs held
+in maps or slices of structs, pointers to pointers. Also not covered: `tls.Config` values built
+with `new`; group lists built with `append` (reported as "not resolved"); SSH defaults;
+dependencies and vendored code; runtime configuration. Skipped:
 `vendor`, `node_modules`, `testdata`, `third_party`, directories starting with `.` or `_`,
 symlinks, and files over 1 MiB (configurable).
 

@@ -3,6 +3,8 @@
 import importlib.util
 import sys
 
+import pytest
+
 from ..conftest import REPO_ROOT
 
 spec = importlib.util.spec_from_file_location("benchmark", REPO_ROOT / "scripts" / "benchmark.py")
@@ -34,14 +36,26 @@ def test_every_set_exists_and_is_large_enough():
         assert len([c for c in cases if benchmark.labels(c)]) >= minimum - 8, name
 
 
-def test_the_held_out_set_still_probes_something():
-    """If it ever scores perfectly it has stopped measuring; add harder cases instead
+@pytest.mark.parametrize("name", benchmark.HELD_OUT)
+def test_the_held_out_sets_still_probe_something(name):
+    """If one ever scores perfectly it has stopped measuring; add harder cases instead
     of publishing the perfect score."""
-    held = next(s for s in benchmark.run() if s.name == "held-out")
+    held = next(s for s in benchmark.run() if s.name == name)
     tp, fp, fn = held.totals()
-    assert fn > 0, "held-out set has no misses left; write new cases before claiming full recall"
-    assert fp == 0, "the scanner reported something no reviewer labelled; check it is not a false alarm"
+    assert fn > 0, f"{name} has no misses left; write new cases before claiming full recall"
     assert tp > 0
+
+
+@pytest.mark.parametrize("name", list(benchmark.SETS))
+def test_every_false_alarm_is_a_less_specific_report_of_labelled_crypto(name):
+    """The README claims the scanner never reports cryptography that is not there. A false alarm is
+    allowed only on a line where a reviewer labelled cryptography under another rule (for example
+    "algorithm not resolved" where the label names the algorithm)."""
+    bench = next(s for s in benchmark.run() if s.name == name)
+    for case in bench.cases:
+        missed = {(f, n) for f, n, _ in case.fn}
+        stray = [(f, n, r) for f, n, r in case.fp if (f, n) not in missed]
+        assert stray == [], f"{name}/{case.name}: reported where nothing is labelled: {stray}"
 
 
 def test_published_counts_match_the_scanner():

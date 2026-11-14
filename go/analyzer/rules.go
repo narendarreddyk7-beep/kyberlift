@@ -99,6 +99,12 @@ var symbolRules = map[string]map[string]rule{
 		"SealAnonymous": {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "encrypt"},
 		"OpenAnonymous": {"go-nacl-box", "X25519 + XSalsa20-Poly1305 (NaCl box)", PurposePublicKeyEncryption, "decrypt"},
 	},
+	// NaCl sign is Ed25519 with a different message format.
+	"golang.org/x/crypto/nacl/sign": {
+		"GenerateKey": {"go-nacl-sign", "Ed25519 (NaCl sign)", PurposeKeyGeneration, "key-generation"},
+		"Sign":        {"go-nacl-sign", "Ed25519 (NaCl sign)", PurposeDigitalSignature, "sign"},
+		"Open":        {"go-nacl-sign", "Ed25519 (NaCl sign)", PurposeDigitalSignature, "verify"},
+	},
 	// The signature algorithm of SSH public-key authentication is set by the
 	// key behind the Signer, which is not visible at the call.
 	"golang.org/x/crypto/ssh": {
@@ -227,6 +233,7 @@ var watchedImports = map[string]string{
 	"crypto/mlkem":                   "ML-KEM",
 	"golang.org/x/crypto/curve25519": "X25519",
 	"golang.org/x/crypto/nacl/box":   "X25519 (NaCl box)",
+	"golang.org/x/crypto/nacl/sign":  "Ed25519 (NaCl sign)",
 	"golang.org/x/crypto/ssh":        "SSH",
 }
 
