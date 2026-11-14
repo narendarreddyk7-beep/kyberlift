@@ -87,6 +87,8 @@ Nothing is guessed: when Kyberlift cannot determine something, it says so instea
 
 ## The same thing in a browser
 
+![A 40-second walkthrough of the dashboard: two repositories are registered and scanned, the findings table is filtered by language, a finding is opened, the TLS recipe's diff is previewed and approved, and verification finishes with every step passed.](docs/assets/demo.gif)
+
 ```bash
 make web && make api      # http://127.0.0.1:8000
 ```
