@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyberlift: find the cryptography quantum computers will break</title>
+<meta name="description" content="Kyberlift finds quantum-vulnerable cryptography in Go, Python and Java code, and upgrades Go TLS to hybrid post-quantum key exchange with verified, human-approved patches. Open source, MIT, pre-release.">
+<meta property="og:title" content="Kyberlift">
+<meta property="og:description" content="Find the cryptography in your Go, Python and Java code. Upgrade Go safely, with proof, before quantum computers break it.">
+<meta property="og:image" content="https://narendarreddyk7-beep.github.io/kyberlift/social-preview.png">
+<meta property="og:url" content="https://narendarreddyk7-beep.github.io/kyberlift/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230E1726'/%3E%3Cpath d='M9 22 L23 10' stroke='%236FE3C4' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='9' cy='22' r='3' fill='%23E6ECF8'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #0E1726; --panel: #141F33; --line: #24324D; --text: #E6ECF8; --muted: #AFC0DC; --faint: #7F93B5;
+    --indigo: #6C8CE8; --mint: #6FE3C4; --amber: #F2A65A; --dot: #2C3D5E;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body { margin: 0; background: var(--ink); color: var(--text); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: var(--text); text-decoration-color: var(--indigo); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--mint); }
+  :focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; border-radius: 3px; }
+  code, pre { font-family: var(--mono); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+  .read { max-width: 68ch; }
+  .muted { color: var(--muted); }
+
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .mark { font-weight: 650; font-size: 20px; letter-spacing: -0.3px; text-decoration: none; }
+  nav a { margin-left: 22px; font-size: 15px; color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--text); }
+
+  .hero { position: relative; padding: 56px 0 88px; }
+  .hero::before { content: ""; position: absolute; inset: 0 0 0 48%; z-index: -1;
+    background: radial-gradient(circle, var(--dot) 1.4px, transparent 1.6px) 0 0 / 30px 30px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center; }
+  h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1.04; letter-spacing: -0.035em; margin: 0 0 22px; font-weight: 680; }
+  .lede { font-size: 20px; color: var(--muted); margin: 0 0 32px; max-width: 36ch; }
+  .lede strong { color: var(--text); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 14px; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 16px; text-decoration: none; }
+  .btn.primary { background: var(--text); color: var(--ink); }
+  .btn.primary:hover { background: var(--mint); }
+  .btn.quiet { border: 1px solid var(--line); color: var(--text); }
+  .btn.quiet:hover { border-color: var(--muted); }
+
+  .proof { margin: 0; background: #0A111E; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14.5px; }
+  .proof .file { padding: 10px 16px; border-bottom: 1px solid var(--line); color: var(--faint); font-family: var(--mono); font-size: 12.5px; }
+  .proof pre { margin: 0; padding: 14px 0; line-height: 1.75; overflow-x: auto; }
+  .proof .l { display: block; padding: 0 16px; white-space: pre; }
+  .proof .del { background: rgba(242,166,90,.10); color: #F6C08C; }
+  .proof .add { background: rgba(111,227,196,.10); color: #A8F0DC; }
+  .proof .steps { border-top: 1px solid var(--line); padding: 14px 16px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
+  .proof .steps span { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .proof .steps span::before { content: "✓ "; color: var(--mint); }
+  .proof .verdict { padding: 12px 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  .proof .verdict b { color: var(--mint); font-family: var(--mono); font-weight: 600; }
+
+  section { padding: 76px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: clamp(28px, 3.4vw, 38px); letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 18px; font-weight: 650; }
+  h3 { font-size: 18px; margin: 0 0 6px; font-weight: 620; }
+  p { margin: 0 0 16px; }
+
+  video { width: 100%; border-radius: 12px; border: 1px solid var(--line); display: block; margin-top: 28px; background: #0A111E; }
+
+  ol.pipe { list-style: none; padding: 0; margin: 36px 0 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; counter-reset: s; }
+  ol.pipe li { counter-increment: s; padding: 0 18px 0 0; position: relative; }
+  ol.pipe li::before { content: counter(s); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+    border: 1.5px solid var(--indigo); color: var(--text); font: 600 14px var(--mono); margin-bottom: 14px; background: var(--ink); position: relative; z-index: 1; }
+  ol.pipe li::after { content: ""; position: absolute; top: 15px; left: 30px; right: 0; height: 1.5px; background: var(--line); }
+  ol.pipe li:last-child::after { display: none; }
+  ol.pipe li:last-child::before { border-color: var(--mint); }
+  ol.pipe p { font-size: 15px; color: var(--muted); margin: 0; }
+
+  table { border-collapse: collapse; width: 100%; margin-top: 28px; font-size: 16px; }
+  th, td { text-align: left; padding: 14px 16px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 14px; color: var(--faint); font-weight: 600; }
+  td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  td .fix { color: var(--mint); }
+  td .nofix { color: var(--faint); }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 28px; }
+  ul.plain { list-style: none; padding: 0; margin: 0; }
+  ul.plain li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  ul.plain li:first-child { border-top: 1px solid var(--line); }
+  ul.plain b { font-weight: 600; }
+
+  .cmd { position: relative; background: #0A111E; border: 1px solid var(--line); border-radius: 10px; margin-top: 24px; }
+  .cmd pre { margin: 0; padding: 18px 20px; overflow-x: auto; font-size: 14px; line-height: 1.7; color: var(--text); }
+  .cmd button { position: absolute; top: 10px; right: 10px; background: var(--panel); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 11px; font: 600 13px var(--sans); cursor: pointer; }
+  .cmd button:hover { color: var(--text); border-color: var(--muted); }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 56px; color: var(--faint); font-size: 14.5px; }
+  footer p { max-width: 80ch; }
+
+  @media (max-width: 900px) {
+    .hero-grid, .two { grid-template-columns: 1fr; gap: 40px; }
+    .hero::before { inset: 40% 0 0 0; }
+    ol.pipe { grid-template-columns: 1fr 1fr; gap: 28px 0; }
+    ol.pipe li::after { display: none; }
+    nav a:not(.gh) { display: none; }
+  }
+  @media (max-width: 520px) {
+    body { font-size: 16px; }
+    .wrap { padding: 0 20px; }
+    ol.pipe { grid-template-columns: 1fr; }
+    .proof .steps { grid-template-columns: 1fr; }
+    th:nth-child(4), td:nth-child(4) { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="mark" href="./">Kyberlift</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#measured">Measured</a>
+      <a href="#start">Get started</a>
+      <a class="gh" href="https://github.com/narendarreddyk7-beep/kyberlift">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="hero-grid">
+        <div>
+          <h1>Find the cryptography quantum computers will break.</h1>
+          <p class="lede">Kyberlift scans <strong>Go, Python and Java</strong> for RSA, elliptic curves and classical TLS, explains the risk of each finding, and upgrades Go TLS to hybrid post-quantum key exchange with a patch it has <strong>built and tested before you approve it</strong>.</p>
+          <div class="actions">
+            <a class="btn primary" href="#start">Get started</a>
+            <a class="btn quiet" href="https://github.com/narendarreddyk7-beep/kyberlift">View the source</a>
+          </div>
+        </div>
+        <figure class="proof" aria-label="A real Kyberlift patch and its verification steps">
+          <div class="file">examples/go/classical-tls/server.go</div>
+          <pre><span class="l">    MinVersion:   tls.VersionTLS13,</span><span class="l">    CurvePreferences: []tls.CurveID{</span><span class="l add">+       tls.X25519MLKEM768,</span><span class="l">        tls.X25519,</span><span class="l">        tls.CurveP256,</span><span class="l">    },</span></pre>
+          <div class="steps" aria-label="Verification steps">
+            <span>baseline-build</span><span>vet</span><span>migration-tests</span><span>interoperability</span><span>tests-detect-the-change</span><span>behaviour-preserved</span>
+          </div>
+          <div class="verdict">Verification <b>PASSED</b>: builds, passes its tests, and negotiates X25519MLKEM768 with a compatible local peer.</div>
+        </figure>
+      </div>
+    </div>
+
+    <section aria-labelledby="why">
+      <div class="read">
+        <h2 id="why">Recorded today, readable later.</h2>
+        <p class="muted">Traffic protected by RSA or elliptic-curve key exchange can be recorded now and decrypted once a large enough quantum computer exists. None is publicly known to exist today. The fix for TLS already ships in Go: hybrid key exchange (X25519MLKEM768, built on NIST's ML-KEM). The hard part is knowing where your code pins the old algorithms, and changing it without breaking anything.</p>
+        <p class="muted">Kyberlift finds those places, says what it does not know instead of guessing, and proves each change before a person decides to merge it.</p>
+      </div>
+      <video controls muted playsinline preload="none" poster="demo-poster.jpg">
+        <source src="demo.mp4" type="video/mp4">
+        A 40-second recording of the dashboard: scanning two repositories, filtering findings, previewing a patch, and verification passing.
+      </video>
+    </section>
+
+    <section id="how" aria-labelledby="how-h">
+      <h2 id="how-h">From scan to pull request, with a person deciding.</h2>
+      <ol class="pipe">
+        <li><h3>Scan</h3><p>Parses your source; never runs it. Every finding has a file, a line and evidence.</p></li>
+        <li><h3>Assess</h3><p>Risk, purpose and what is still unknown, from fixed rules, not a model.</p></li>
+        <li><h3>Plan</h3><p>Which findings a recipe can change, and the preconditions each one meets.</p></li>
+        <li><h3>Patch</h3><p>A reviewable diff, generated tests and a rollback, written to a private copy.</p></li>
+        <li><h3>Verify</h3><p>Build, vet and real TLS handshakes; other people's code only in a gVisor sandbox.</p></li>
+        <li><h3>Pull request</h3><p>Opened only after you approve. Kyberlift never merges anything.</p></li>
+      </ol>
+    </section>
+
+    <section id="measured" aria-labelledby="measured-h">
+      <div class="read">
+        <h2 id="measured-h">Measured, including what it misses.</h2>
+        <p class="muted">Each language is scored on a held-out set: small repositories written to defeat the scanner, scored once and never tuned against. These are lower bounds, not the score on ordinary code. Every miss is listed in <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/benchmark.md">the benchmark</a>.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Language</th><th scope="col">What Kyberlift does</th><th scope="col">Precision</th><th scope="col">Recall</th></tr></thead>
+        <tbody>
+          <tr><td>Go</td><td><span class="fix">Finds and fixes</span>: two recipes, verified patches, pull requests</td><td class="num">0.86</td><td class="num">0.38</td></tr>
+          <tr><td>Python</td><td><span class="nofix">Finds only</span>: <code>cryptography</code>, PyCryptodome, PyJWT, paramiko, <code>ssl</code> and more</td><td class="num">1.00</td><td class="num">0.67</td></tr>
+          <tr><td>Java</td><td><span class="nofix">Finds only</span>: JCA, TLS settings, JWT libraries, Bouncy Castle</td><td class="num">0.83</td><td class="num">0.59</td></tr>
+        </tbody>
+      </table>
+      <p class="muted" style="margin-top:14px;font-size:15px">Every false alarm so far is a "not resolved" on a line that does contain cryptography. Figures as of version 0.3.0.</p>
+    </section>
+
+    <section aria-labelledby="rules-h">
+      <h2 id="rules-h">What it will not do.</h2>
+      <div class="two">
+        <ul class="plain">
+          <li><b>Pick cryptography for you.</b> <span class="muted">Recipes use only standardised algorithms from the language's own library, never ones chosen by AI.</span></li>
+          <li><b>Change your code on its own.</b> <span class="muted">A plan needs your approval to become a patch, and a patch needs a second approval to become a pull request.</span></li>
+          <li><b>Send your code anywhere.</b> <span class="muted">The optional AI explanation is off by default and can run on a model on your own machine.</span></li>
+        </ul>
+        <ul class="plain">
+          <li><b>Claim certification.</b> <span class="muted">It is not NIST-certified, FIPS-validated or "quantum-proof", and says so.</span></li>
+          <li><b>Pretend to be finished.</b> <span class="muted">It is a pre-release and has had no external security review. The <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/security/security-review.md">known issues</a> are public.</span></li>
+          <li><b>Guarantee a peer's behaviour.</b> <span class="muted">The group a connection negotiates always depends on the other side.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="start" aria-labelledby="start-h">
+      <div class="read">
+        <h2 id="start-h">Try it in a few minutes.</h2>
+        <p class="muted">With Docker, on Linux or a Mac (Intel or Apple silicon). Run this in the folder you want to scan; the second command asks you to choose a password.</p>
+      </div>
+      <div class="cmd">
+        <button type="button" data-copy="quick">Copy</button>
+<pre id="quick">docker volume create kyberlift-data
+docker run --rm -it -v kyberlift-data:/data ghcr.io/narendarreddyk7-beep/kyberlift:latest \
+  kyberlift users add admin --role admin
+docker run -d --name kyberlift -p 127.0.0.1:8000:8000 \
+  -v kyberlift-data:/data -v "$PWD":/workspaces/project:ro \
+  -e KYBERLIFT_WORKSPACES=/workspaces:/app/examples \
+  --read-only --tmpfs /tmp:rw,exec,size=1g --tmpfs /home/kyberlift:rw,exec,size=1g \
+  --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/narendarreddyk7-beep/kyberlift:latest</pre>
+      </div>
+      <p class="muted read" style="margin-top:18px">Then open <code>http://127.0.0.1:8000</code>, sign in as <code>admin</code>, and register <code>/workspaces/project</code>, or the three-language example at <code>/app/examples/polyglot</code>. To build from source instead, see the <a href="https://github.com/narendarreddyk7-beep/kyberlift#quick-start">README</a>.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Kyberlift is open source under the MIT licence. Pre-release software: not certified, no external security review, and no warranty. Read the <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/SECURITY.md">security policy</a> to report a vulnerability privately.</p>
+  </footer>
+</div>
+<script>
+  document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).innerText);
+      b.textContent = "Copied";
+    } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => (b.textContent = "Copy"), 2000);
+  }));
+</script>
+</body>
+</html>
