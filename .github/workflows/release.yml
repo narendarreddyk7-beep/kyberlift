@@ -1,0 +1,143 @@
+name: release
+
+# On a version tag (v1.2.3): test the image, publish it to GitHub Container Registry for
+# linux/amd64 and linux/arm64, and create the GitHub release with the notes from CHANGELOG.md.
+# Run it by hand (Actions > release > Run workflow) to build and test without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the image (only meaningful on a tag)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # create the GitHub release
+  packages: write # push to ghcr.io
+  id-token: write # provenance attestation
+  attestations: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: image name in lower case (registry requirement)
+        run: echo "IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      - name: the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but pyproject.toml says $have"; exit 1; }
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build for this machine and test it before publishing anything
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: kyberlift:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: smoke test (refuses to start without an admin; then scan and verify a bundled example)
+        run: |
+          docker volume create kl-data
+          if docker run --rm -v kl-data:/data kyberlift:test; then echo "started without an admin"; exit 1; fi
+          printf 'release-check-password\n' | docker run --rm -i -v kl-data:/data kyberlift:test \
+            kyberlift users add ci --role admin --password-stdin
+          docker run -d --name kl -p 127.0.0.1:8000:8000 -v kl-data:/data \
+            -e KYBERLIFT_WORKSPACES=/app/examples --read-only --tmpfs /tmp:rw,exec,size=1g \
+            --tmpfs /home/kyberlift:rw,exec,size=1g --cap-drop ALL kyberlift:test
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/v1/health && break; sleep 2; done
+          docker exec kl kyberlift --version
+          API=http://127.0.0.1:8000/api/v1
+          H='-H X-Kyberlift-Request:1 -H Content-Type:application/json'
+          follow() {
+            for i in $(seq 1 120); do
+              J=$(curl -fsS -b jar $H "$API/jobs/$1")
+              case "$(echo "$J" | jq -r .status)" in
+                SUCCEEDED) echo "$J" | jq -r .result_id; return 0 ;;
+                FAILED) echo "$J" >&2; return 1 ;;
+              esac
+              sleep 1
+            done
+            return 1
+          }
+          curl -fsS -c jar $H -X POST $API/auth/login -d '{"username":"ci","password":"release-check-password"}'
+          P=$(curl -fsS -b jar $H -X POST $API/repositories -d '{"name":"polyglot","path":"/app/examples/polyglot"}' | jq -r .id)
+          S=$(follow "$(curl -fsS -b jar $H -X POST $API/scans -d "{\"repository_id\":\"$P\"}" | jq -r .id)")
+          curl -fsS -b jar $H "$API/findings?repository_id=$P" | jq -e '[.items[].language] | unique == ["go","java","python"]'
+          T=$(curl -fsS -b jar $H -X POST $API/repositories -d '{"name":"tls","path":"/app/examples/go/classical-tls"}' | jq -r .id)
+          follow "$(curl -fsS -b jar $H -X POST $API/scans -d "{\"repository_id\":\"$T\"}" | jq -r .id)" >/dev/null
+          M=$(follow "$(curl -fsS -b jar $H -X POST $API/migrations/preview -d "{\"repository_id\":\"$T\",\"recipe_id\":\"go-tls-pq-readiness\"}" | jq -r .id)")
+          PLAN=$(curl -fsS -b jar $H "$API/migrations/$M" | jq -r .plan_id)
+          V=$(follow "$(curl -fsS -b jar $H -X POST "$API/migrations/$M/verify" -d "{\"approve_plan_id\":\"$PLAN\"}" | jq -r .id)")
+          curl -fsS -b jar $H "$API/verifications/$V" | jq -e '.status == "PASSED"'
+          docker rm -f kl
+
+      - uses: docker/login-action@v3
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.title=Kyberlift
+            org.opencontainers.image.description=Find the cryptography in Go, Python and Java code; upgrade Go to post-quantum TLS with verified, human-approved patches. Pre-release.
+            org.opencontainers.image.licenses=MIT
+
+      - id: push
+        name: build for amd64 and arm64 and publish
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          provenance: mode=max
+          sbom: true
+
+      - uses: actions/attest-build-provenance@v2
+        if: steps.push.outcome == 'success'
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  github-release:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: release notes from CHANGELOG.md
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
+      - name: create the release (skipped if it already exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "release exists"; exit 0; fi
+          gh release create "$GITHUB_REF_NAME" --prerelease --title "Kyberlift ${GITHUB_REF_NAME#v} (pre-release)" --notes-file notes.md

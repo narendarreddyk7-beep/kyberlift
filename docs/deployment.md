@@ -168,3 +168,22 @@ code. Protect backups like the source itself.
 - PostgreSQL 16: migrations up and down, and the full API flow with accounts
   (`tests/integration/test_postgres.py`, run with `KYBERLIFT_TEST_POSTGRES_URL`).
 - Setup C: not tested. The settings it relies on are covered by unit and integration tests.
+
+## Published image
+
+Each release publishes `ghcr.io/narendarreddyk7-beep/kyberlift` for `linux/amd64` and
+`linux/arm64`, tagged with the version (`0.3.0`, `0.3`) and `latest`. The release workflow
+(`.github/workflows/release.yml`) first builds the image and runs the same check as CI against it
+(refuses to start without an admin; scans the three-language example; previews and verifies the TLS
+recipe), and only then publishes it with an SBOM and a build provenance attestation:
+
+```bash
+gh attestation verify oci://ghcr.io/narendarreddyk7-beep/kyberlift:latest --owner narendarreddyk7-beep
+```
+
+The image contains the bundled examples under `/app/examples`. Mount your own code read-only under
+`/workspaces` and list every approved root in `KYBERLIFT_WORKSPACES`, separated by `:`. The README's
+quick start uses the same hardening as `docker-compose.yml`: read-only root, executable `tmpfs`
+for verification, no capabilities, `no-new-privileges`, and a loopback-only port. The image does not
+include the verification sandbox's container runtime; code other than the bundled examples is
+reported as blocked unless you run a separate sandbox worker (`docs/security/sandbox.md`).

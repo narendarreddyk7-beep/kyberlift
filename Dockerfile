@@ -15,13 +15,17 @@ ARG NODE_VERSION=22
 ARG PYTHON_VERSION=3.12
 
 # ---- Go analyzer --------------------------------------------------------------------------
-FROM golang:${GO_VERSION} AS analyzer
+# Cross-compiled on the build machine for the target architecture (no emulation needed).
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS analyzer
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go/analyzer/ ./
-RUN CGO_ENABLED=0 go build -trimpath -o /out/kyberlift-go-analyzer .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -o /out/kyberlift-go-analyzer .
 
 # ---- dashboard ----------------------------------------------------------------------------
-FROM node:${NODE_VERSION}-bookworm-slim AS web
+# The built dashboard is static files, the same for every architecture.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS web
 WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -48,7 +52,9 @@ COPY pyproject.toml ./
 COPY packages/ packages/
 COPY infrastructure/ infrastructure/
 COPY go/analyzer/ go/analyzer/
-COPY examples/go/ examples/go/
+# All bundled examples, so the image can be tried without mounting anything
+# (KYBERLIFT_WORKSPACES=/app/examples). examples/go is also what verification trusts.
+COPY examples/ examples/
 # The base image's bundled pip can lag behind security fixes; upgrade it first.
 RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir -e ".[postgres]"

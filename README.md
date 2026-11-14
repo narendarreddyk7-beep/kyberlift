@@ -139,6 +139,30 @@ weaknesses, so the measure cannot quietly turn into a victory lap.
 
 ## Quick start
 
+### Option 1: Docker, nothing else to install
+
+Works on Linux and on Macs with Intel or Apple silicon. Run these three commands in the folder you
+want to scan:
+
+```bash
+docker volume create kyberlift-data
+docker run --rm -it -v kyberlift-data:/data ghcr.io/narendarreddyk7-beep/kyberlift:latest \
+  kyberlift users add admin --role admin
+docker run -d --name kyberlift -p 127.0.0.1:8000:8000 \
+  -v kyberlift-data:/data -v "$PWD":/workspaces/project:ro \
+  -e KYBERLIFT_WORKSPACES=/workspaces:/app/examples \
+  --read-only --tmpfs /tmp:rw,exec,size=1g --tmpfs /home/kyberlift:rw,exec,size=1g \
+  --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/narendarreddyk7-beep/kyberlift:latest
+```
+
+The second command asks you to choose a password. Then open http://127.0.0.1:8000, sign in as
+`admin`, and register `/workspaces/project` (your folder, mounted read-only) or one of the bundled
+examples, such as `/app/examples/polyglot`. Stop it with `docker rm -f kyberlift`; your scans stay
+in the `kyberlift-data` volume.
+
+### Option 2: from source
+
 You need **Python 3.12+** and **Go 1.24+**. For the dashboard, also **Node.js 22+**.
 
 ```bash
