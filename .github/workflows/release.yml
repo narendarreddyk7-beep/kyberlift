@@ -57,8 +57,10 @@ jobs:
           printf 'release-check-password\n' | docker run --rm -i -v kl-data:/data kyberlift:test \
             kyberlift users add ci --role admin --password-stdin
           docker run -d --name kl -p 127.0.0.1:8000:8000 -v kl-data:/data \
-            -e KYBERLIFT_WORKSPACES=/app/examples --read-only --tmpfs /tmp:rw,exec,size=1g \
-            --tmpfs /home/kyberlift:rw,exec,size=1g --cap-drop ALL kyberlift:test
+            -e KYBERLIFT_WORKSPACES=/app/examples \
+            --read-only --tmpfs /tmp:rw,exec,size=1g,mode=1777 \
+            --tmpfs /home/kyberlift:rw,exec,size=1g,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges kyberlift:test
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/api/v1/health && break; sleep 2; done
           docker exec kl kyberlift --version
           API=http://127.0.0.1:8000/api/v1

@@ -139,12 +139,33 @@ def load_patch_dir(patch_dir: Path) -> tuple[Patch, dict[str, bytes]]:
     return patch, files
 
 
+def _default_go_cache_writable() -> bool:
+    """Whether Go's default build cache ($HOME/.cache/go-build) can be created and written.
+
+    It cannot when a container mounts the home directory as a tmpfs owned by root, for example.
+    Go then fails every build with "failed to initialize build cache", which would otherwise be
+    reported as the original source not building.
+    """
+    home = os.environ.get("HOME")
+    if not home:
+        return False
+    cache = Path(home) / ".cache" / "go-build"
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    return os.access(cache, os.W_OK | os.X_OK)
+
+
 def _env(scratch: Path) -> dict[str, str]:
     keep = {
         k: os.environ[k]
         for k in ("PATH", "HOME", "GOCACHE", "GOPATH", "GOMODCACHE", "GOROOT", "SystemRoot")
         if k in os.environ
     }
+    if "GOCACHE" not in keep and not _default_go_cache_writable():
+        # A private cache in this run's own scratch space: slower (nothing is reused), but correct.
+        keep["GOCACHE"] = str(scratch / "gocache")
     tmp = scratch / "tmp"
     tmp.mkdir(exist_ok=True)
     return {

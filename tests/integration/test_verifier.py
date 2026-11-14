@@ -10,6 +10,7 @@ from kyberlift.cli.main import app
 from kyberlift.migration_planner import build_plan
 from kyberlift.patch_engine import generate_patch, tree_digest, write_artifacts
 from kyberlift.scanner import scan_path
+from kyberlift.scanner.go_analyzer import ANALYZER_ENV, ensure_analyzer
 from kyberlift.schema import MigrationStatus
 from kyberlift.verifier import VerificationStatus, VerifyUsageError, verify_patch
 from typer.testing import CliRunner
@@ -59,6 +60,31 @@ def test_tls_patch_is_verified_with_real_builds_and_handshakes(tmp_path):
         len(a.sha256) == 64 for a in v.artifacts
     )
     assert "says nothing about real remote peers" in v.summary
+
+
+def test_unwritable_home_cache_falls_back_to_a_private_go_cache(tmp_path, monkeypatch):
+    # A container whose home directory is a tmpfs owned by root: Go cannot create its build cache
+    # there. That must not be reported as "the original source does not build".
+    repo = fixture_copy(tmp_path, "classical-tls")
+    patch = prepare(tmp_path, repo, TLS)
+    # As in the container image: the analyzer is prebuilt, so nothing else needs the home cache.
+    monkeypatch.setenv(ANALYZER_ENV, str(ensure_analyzer()))
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".cache").write_text("a file where the cache directory would go\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GOCACHE", raising=False)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    assert engine._env(scratch)["GOCACHE"] == str(scratch / "gocache")
+    v = verify_patch(repo, patch)
+    assert v.status is VerificationStatus.PASSED, v.summary
+
+
+def test_writable_home_cache_is_left_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("GOCACHE", raising=False)
+    assert "GOCACHE" not in engine._env(tmp_path)
 
 
 def test_toolchain_patch_is_verified(tmp_path):

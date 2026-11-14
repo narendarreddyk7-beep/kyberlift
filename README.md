@@ -153,7 +153,8 @@ docker run --rm -it -v kyberlift-data:/data ghcr.io/narendarreddyk7-beep/kyberli
 docker run -d --name kyberlift -p 127.0.0.1:8000:8000 \
   -v kyberlift-data:/data -v "$PWD":/workspaces/project:ro \
   -e KYBERLIFT_WORKSPACES=/workspaces:/app/examples \
-  --read-only --tmpfs /tmp:rw,exec,size=1g --tmpfs /home/kyberlift:rw,exec,size=1g \
+  --read-only --tmpfs /tmp:rw,exec,size=1g,mode=1777 \
+  --tmpfs /home/kyberlift:rw,exec,size=1g,mode=1777 \
   --cap-drop ALL --security-opt no-new-privileges \
   ghcr.io/narendarreddyk7-beep/kyberlift:latest
 ```

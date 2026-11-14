@@ -12,6 +12,12 @@
   and a pull request template.
 
 ### Fixed
+- Verification in the container was blocked with "the original source does not build" when the
+  home directory was a tmpfs owned by root, as the documented `docker run` command mounted it:
+  Go could not create its build cache. The command now mounts it writable, as
+  `docker-compose.yml` always did, and verification falls back to a private Go cache when the
+  default one cannot be written. Found by the release check before any image was published.
+
 Found by driving the dashboard in a browser from a fresh install:
 - The findings table put Risk, Confidence and Status off-screen on a laptop; Risk is now the first
   column and long file paths wrap at slashes.
