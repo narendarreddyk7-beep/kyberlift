@@ -86,7 +86,9 @@ jobs:
           M=$(follow "$(curl -fsS -b jar $H -X POST $API/migrations/preview -d "{\"repository_id\":\"$T\",\"recipe_id\":\"go-tls-pq-readiness\"}" | jq -r .id)")
           PLAN=$(curl -fsS -b jar $H "$API/migrations/$M" | jq -r .plan_id)
           V=$(follow "$(curl -fsS -b jar $H -X POST "$API/migrations/$M/verify" -d "{\"approve_plan_id\":\"$PLAN\"}" | jq -r .id)")
-          curl -fsS -b jar $H "$API/verifications/$V" | jq -e '.status == "PASSED"'
+          curl -fsS -b jar $H "$API/verifications/$V" > verification.json
+          jq -c '.verification | {status, summary, blocked_reason, steps: [.steps[] | select(.status != "PASSED") | {name, status, exit_code, detail, output: (.output_tail | .[-800:])}]}' verification.json
+          jq -e '.status == "PASSED"' verification.json
           docker rm -f kl
 
       - uses: docker/login-action@v3
