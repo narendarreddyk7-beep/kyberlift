@@ -77,7 +77,10 @@ jobs:
           curl -fsS -c jar $H -X POST $API/auth/login -d '{"username":"ci","password":"release-check-password"}'
           P=$(curl -fsS -b jar $H -X POST $API/repositories -d '{"name":"polyglot","path":"/app/examples/polyglot"}' | jq -r .id)
           S=$(follow "$(curl -fsS -b jar $H -X POST $API/scans -d "{\"repository_id\":\"$P\"}" | jq -r .id)")
-          curl -fsS -b jar $H "$API/findings?repository_id=$P" | jq -e '[.items[].language] | unique == ["go","java","python"]'
+          curl -fsS -b jar $H "$API/scans/$S" | jq -c 'del(.findings) | with_entries(select(.value | type != "array" or length < 40))'
+          curl -fsS -b jar $H "$API/findings?repository_id=$P" > findings.json
+          jq -c '[.items[] | [.language, .file_path, .rule_id // .algorithm]]' findings.json
+          jq -e '[.items[].language] | unique == ["go","java","python"]' findings.json
           T=$(curl -fsS -b jar $H -X POST $API/repositories -d '{"name":"tls","path":"/app/examples/go/classical-tls"}' | jq -r .id)
           follow "$(curl -fsS -b jar $H -X POST $API/scans -d "{\"repository_id\":\"$T\"}" | jq -r .id)" >/dev/null
           M=$(follow "$(curl -fsS -b jar $H -X POST $API/migrations/preview -d "{\"repository_id\":\"$T\",\"recipe_id\":\"go-tls-pq-readiness\"}" | jq -r .id)")
