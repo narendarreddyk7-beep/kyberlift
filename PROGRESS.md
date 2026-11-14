@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 12 complete: all planned phases are implemented (release 0.1.0, pre-release). Still waiting on the owner: a live GitHub App test, a live AI model test, a real `docker compose build` (or a push so CI runs it).
+Phase 12 complete: all planned phases are implemented (release 0.2.0, pre-release). Still waiting on the owner: a live GitHub App test, a live AI model test, a real `docker compose build` (or a push so CI runs it).
 
 ## Completed
 - Phase 0: environment inspected, repository scaffold, git, virtualenv, Makefile, CI workflow,

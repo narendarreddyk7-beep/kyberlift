@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="Kyberlift — find the cryptography in your Go code, and upgrade it safely before quantum computers break it" width="100%">
+<img src="docs/assets/banner.svg" alt="Kyberlift — find the cryptography in your Go, Python and Java code; upgrade Go safely, with proof, before quantum computers break it" width="100%">
 
 <br>
 
-<img src="https://img.shields.io/badge/status-pre--release%200.1.0-F2A65A?style=flat-square" alt="status: pre-release 0.1.0">
+<img src="https://img.shields.io/badge/status-pre--release%200.2.0-F2A65A?style=flat-square" alt="status: pre-release 0.2.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
 <img src="https://img.shields.io/badge/detection-no%20false%20alarms%20in%2070%20test%20repos-6FE3C4?style=flat-square" alt="detection: no false alarms across 70 test repositories">
@@ -93,11 +93,13 @@ make web && make api      # http://127.0.0.1:8000
 
 ![The Kyberlift dashboard: counts of repositories, findings and verifications, findings grouped by risk level, and a table of recent scans.](docs/assets/dashboard.png)
 
-Every number comes from a real scan stored in the database — nothing on this page is a sample.
+Every number comes from a real scan stored in the database — nothing on this page is a sample. The
+screenshots show three of the bundled examples, including `examples/polyglot`, a small made-up
+service written in Go, Python and Java (`kyberlift scan examples/polyglot`).
 The findings table is searchable and filterable, and each row opens the code, the assessment, and
 the migration options for that finding:
 
-![The findings table: algorithm, purpose, file and line, risk level, confidence and migration status for each finding.](docs/assets/findings.png)
+![The findings table for three repositories, one of them written in Go, Python and Java: algorithm, purpose, file and line, and risk level for each finding.](docs/assets/findings.png)
 
 ---
 

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-11-14 (pre-release)
+
+Background jobs, a verification sandbox proven under gVisor, a second Go detection round, and
+detection-only scanning for Python and Java.
 
 ### Changed (breaking)
 - `POST /api/v1/scans`, `/migrations/preview` and `/migrations/{id}/verify` now answer `202` with
@@ -8,6 +11,7 @@
   or verification named by `result_kind` and `result_id`. The CLI is unaffected.
 
 ### Added
+- `examples/polyglot`: a small three-language example. README banner and screenshots updated.
 - Java scanning, detection only: JCA factories (`KeyPairGenerator`, `KeyFactory`, `Signature`,
   `Cipher`, `KeyAgreement`, `KEM`), `SSLContext`, `setNamedGroups`, jjwt/Nimbus/auth0 JWT constants
   and part of Bouncy Castle. Token-level, no JDK needed, no recipes. Held-out precision 0.82,
