@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+Found by driving the dashboard in a browser from a fresh install:
+- The findings table put Risk, Confidence and Status off-screen on a laptop; Risk is now the first
+  column and long file paths wrap at slashes.
+- Labels such as "Tls configuration" now keep acronyms ("TLS configuration").
+- Two repositories could be registered with the same name (or a blank one); names are now unique,
+  case-insensitively, and trimmed.
+- The usage graph named the repository by an internal id instead of its name.
+- The repository page labelled the file count "Go files" although it counts every language.
+- The approval dialog and the verification report still said only bundled examples can be
+  verified, which stopped being true when the sandbox was added.
+- `kyberlift --version` did not exist.
+
 ### Changed
 - Go detection, third round: type assertions, keys from channels, nested struct fields, method
   values, exported struct fields of other packages in the same module, `x509.ParsePKCS1PrivateKey`

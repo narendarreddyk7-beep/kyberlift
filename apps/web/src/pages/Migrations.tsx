@@ -128,7 +128,7 @@ export function MigrationView({ m, onVerify, busy, progress = "" }: { m: Migrati
           onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); onVerify(); }}
           body={<>
             <p>You are approving plan <Code>{m.plan_id}</Code>. Kyberlift will prepare the patch shown here on a private copy and build and test it.</p>
-            <p className="mt-2">Your repository is not modified. Code is executed only for Kyberlift's own example fixtures; any other repository will be reported as blocked.</p>
+            <p className="mt-2">Your repository is not modified. Kyberlift's own example fixtures are built and tested directly; any other repository only inside the verification sandbox, and is reported as blocked when no sandbox is configured.</p>
           </>} />
       )}
       {p.status === "NO_CHANGES" && <Empty title="No change is proposed.">No finding was ready for this recipe. The reasons are listed below.</Empty>}

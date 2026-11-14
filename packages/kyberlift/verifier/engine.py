@@ -38,7 +38,8 @@ SNAPSHOT_MARK = "KYBERLIFT-SNAPSHOT "
 ISOLATION_NOTE = (
     "Commands ran in a private temporary copy with a reduced environment (GOPROXY=off, GOTOOLCHAIN=local, "
     "CGO_ENABLED=0). This is not a security sandbox: there is no network, filesystem or resource isolation, "
-    "which is why only Kyberlift's own fixtures may be verified."
+    "which is why code runs this way only for Kyberlift's own fixtures. Any other code runs only in the "
+    "verification sandbox (docs/security/sandbox.md)."
 )
 
 

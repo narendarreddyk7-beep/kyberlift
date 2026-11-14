@@ -26,7 +26,11 @@ const TONE: Record<string, string> = {
   NOT_RUN: "var(--info)", NO_CHANGES: "var(--info)", POST_QUANTUM: "var(--pq)", HYBRID_POST_QUANTUM: "var(--pq)",
   QUANTUM_VULNERABLE: "var(--high)", CONFIRMED: "var(--pq)", INFERRED: "var(--unknown)",
 };
-const words = (v: string) => v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, " ");
+const ACRONYMS: Record<string, string> = { tls: "TLS", ssh: "SSH", jwt: "JWT", rsa: "RSA", ecdsa: "ECDSA", ecdh: "ECDH", pq: "PQ", api: "API", cbom: "CBOM", x509: "X.509" };
+/** RISK_LEVEL -> "Risk level", TLS_CONFIGURATION -> "TLS configuration". */
+export const pretty = (v: string) =>
+  v.toLowerCase().split("_").map((w, i) => ACRONYMS[w] ?? (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ");
+const words = pretty;
 
 /** Status or severity label. Colour is paired with the word, never used alone. */
 export function Tag({ value }: { value: string }) {

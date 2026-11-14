@@ -275,9 +275,16 @@ def build_router(
         real = resolve_workspace_path(body.path, settings)
         if db.scalar(select(Repository).where(Repository.path == str(real))) is not None:
             raise ApiError(409, "already_registered", "This directory is already registered.")
+        name = body.name.strip()
+        if not name:
+            raise ApiError(422, "invalid_name", "The name must not be blank.")
+        if db.scalar(select(Repository).where(func.lower(Repository.name) == name.lower())) is not None:
+            raise ApiError(
+                409, "name_taken", f"A repository named {name!r} is already registered; choose another name."
+            )
         from kyberlift.scanner.service import default_repository_id
 
-        repo = Repository(name=body.name, path=str(real), scanner_repository_id=default_repository_id(real))
+        repo = Repository(name=name, path=str(real), scanner_repository_id=default_repository_id(real))
         db.add(repo)
         db.flush()
         audit(db, who, "repository.registered", "repository", repo.id, path=str(real))
@@ -596,8 +603,9 @@ def build_router(
 
     @router.get("/scans/{scan_id}/graph", tags=["scans"])
     def scan_graph(scan_id: str, db: Db, who: Who) -> dict[str, Any]:
-        _, result = stored_result(db, who, scan_id)
-        return build_graph(result).model_dump(mode="json")
+        run, result = stored_result(db, who, scan_id)
+        repo = db.get(Repository, run.repository_id)
+        return build_graph(result, repository_label=repo.name if repo else None).model_dump(mode="json")
 
     @router.get("/scans/{scan_id}/plan", tags=["scans"])
     def scan_plan(scan_id: str, db: Db, who: Who) -> dict[str, Any]:

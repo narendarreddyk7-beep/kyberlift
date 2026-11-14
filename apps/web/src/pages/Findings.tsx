@@ -2,15 +2,21 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import type { Finding } from "../types";
-import { Empty, Load, Page, Tag, Td, Th, useApi } from "../ui";
+import { Empty, Load, Page, Tag, Td, Th, useApi, pretty } from "../ui";
 
 const RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, UNKNOWN: 3, LOW: 4, INFORMATIONAL: 5 };
 type Key = "algorithm" | "cryptographic_purpose" | "file_path" | "risk_level" | "confidence" | "migration_status";
+// Risk comes first: it is what a reader scans for, and it must stay visible on a laptop screen.
 const COLUMNS: [Key, string][] = [
-  ["algorithm", "Algorithm"], ["cryptographic_purpose", "Purpose"], ["file_path", "File"], ["risk_level", "Risk"],
+  ["risk_level", "Risk"], ["algorithm", "Algorithm"], ["cryptographic_purpose", "Purpose"], ["file_path", "File"],
   ["confidence", "Confidence"], ["migration_status", "Migration status"],
 ];
-const pretty = (v: string) => v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, " ");
+
+/** A file path that wraps after a slash rather than in the middle of a name. */
+function PathText({ text }: { text: string }) {
+  const parts = text.split("/");
+  return <span>{parts.map((p, i) => <span key={i}>{p}{i < parts.length - 1 && <>/<wbr /></>}</span>)}</span>;
+}
 
 function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
   return (
@@ -76,10 +82,10 @@ export function FindingsTable({ items }: { items: Finding[] }) {
               {rows.map((f) => (
                 <tr key={`${f.scan_run_id}-${f.finding_id}`}>
                   <Td mono><Link className="whitespace-nowrap" to={`/scans/${f.scan_run_id}/findings/${f.finding_id}`}>{f.finding_id}</Link></Td>
+                  <Td><Tag value={f.risk_level} /></Td>
                   <Td>{f.algorithm}</Td>
                   <Td>{pretty(f.cryptographic_purpose)}</Td>
-                  <Td mono>{f.repository_name ? `${f.repository_name}/` : ""}{f.file_path}:{f.start_line}</Td>
-                  <Td><Tag value={f.risk_level} /></Td>
+                  <Td mono><PathText text={`${f.repository_name ? `${f.repository_name}/` : ""}${f.file_path}:${f.start_line}`} /></Td>
                   <Td>{pretty(f.confidence)}</Td>
                   <Td><Tag value={f.migration_status} /></Td>
                 </tr>

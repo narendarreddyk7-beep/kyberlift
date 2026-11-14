@@ -68,6 +68,23 @@ class OutputFormat(StrEnum):
     json = "json"
 
 
+def _version(value: bool) -> None:
+    if value:
+        from kyberlift import __version__
+
+        typer.echo(f"kyberlift {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _main(
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Print the version and exit.")
+    ] = False,
+) -> None:
+    """Kyberlift: discover cryptographic usage and plan post-quantum migrations."""
+
+
 def _fail(message: str, code: int) -> typer.Exit:
     typer.echo(f"error: {message}", err=True)
     return typer.Exit(code)

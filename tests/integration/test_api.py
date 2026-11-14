@@ -348,3 +348,25 @@ def test_committed_openapi_document_is_current():
     r = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "export_openapi.py"), "--check"],
                        capture_output=True, text=True, check=False)  # fmt: skip
     assert r.returncode == 0, r.stderr
+
+
+def test_repository_names_are_unique_and_not_blank(env):
+    client, ws = env[0], env[1]
+    register(client, ws / "classical-tls", name="Payments")
+    other = client.post(f"{V1}/repositories", json={"name": "payments", "path": str(ws / "classical-rsa-signature")})
+    assert other.status_code == 409 and other.json()["error"]["code"] == "name_taken"
+    blank = client.post(f"{V1}/repositories", json={"name": "   ", "path": str(ws / "classical-rsa-signature")})
+    assert blank.status_code == 422
+    trimmed = client.post(
+        f"{V1}/repositories", json={"name": "  ledger  ", "path": str(ws / "classical-rsa-signature")}
+    )
+    assert trimmed.status_code == 201 and trimmed.json()["name"] == "ledger"
+
+
+def test_the_usage_graph_names_the_repository(env):
+    client, ws = env[0], env[1]
+    rid = register(client, ws / "classical-tls", name="edge-gateway")
+    scan = start_scan(client, rid)
+    graph = client.get(f"{V1}/scans/{scan['id']}/graph").json()
+    repo = next(n for n in graph["nodes"] if n["type"] == "repository")
+    assert repo["label"] == "edge-gateway"

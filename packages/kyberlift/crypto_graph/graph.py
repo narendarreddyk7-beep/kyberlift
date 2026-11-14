@@ -67,7 +67,7 @@ class CryptoGraph(BaseModel):
     notes: list[str]
 
 
-def build_graph(result: ScanResult) -> CryptoGraph:
+def build_graph(result: ScanResult, repository_label: str | None = None) -> CryptoGraph:
     nodes: dict[str, Node] = {}
     edges: dict[tuple[str, str, str], Edge] = {}
 
@@ -82,7 +82,8 @@ def build_graph(result: ScanResult) -> CryptoGraph:
         if cur is None or (cur.certainty is Certainty.INFERRED and certainty is Certainty.CONFIRMED):
             edges[key] = Edge(source=src, target=dst, type=etype, certainty=certainty, evidence=evidence)
 
-    repo = node(f"repo:{result.repository_id}", NodeType.REPOSITORY, result.repository_id, root=result.root)
+    label = repository_label or result.repository_id
+    repo = node(f"repo:{result.repository_id}", NodeType.REPOSITORY, label, root=result.root)
     for f in result.findings:
         ev = f.source_evidence
         where = f"{f.file_path}:{f.start_line}"

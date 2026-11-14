@@ -363,3 +363,13 @@ describe("background jobs", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The path does not exist.");
   }, 20000);
 });
+
+describe("labels", () => {
+  it("keeps acronyms in upper case", async () => {
+    const { pretty } = await import("../ui");
+    expect(pretty("TLS_CONFIGURATION")).toBe("TLS configuration");
+    expect(pretty("KEY_ESTABLISHMENT")).toBe("Key establishment");
+    expect(pretty("HIGH")).toBe("High");
+    expect(pretty("go")).toBe("Go");
+  });
+});

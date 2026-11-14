@@ -128,7 +128,7 @@ export function RepositoryPage() {
               {(list) => list.length === 0 ? <Empty title="This repository has not been scanned.">Start a scan to see its cryptographic usage.</Empty> : (
                 <div className="overflow-x-auto">
                   <table>
-                    <thead><tr><Th>Started</Th><Th>Status</Th><Th>Go files</Th><Th>Findings</Th><Th>Export</Th></tr></thead>
+                    <thead><tr><Th>Started</Th><Th>Status</Th><Th>Files scanned</Th><Th>Findings</Th><Th>Export</Th></tr></thead>
                     <tbody>
                       {list.map((s) => (
                         <tr key={s.id}>

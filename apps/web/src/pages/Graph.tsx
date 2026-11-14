@@ -20,6 +20,7 @@ export function GraphView({ graph }: { graph: Graph }) {
     return { pos, height: 60 + rows * ROW };
   }, [graph]);
   const edges = graph.edges.filter((e) => layout.pos.has(e.source) && layout.pos.has(e.target));
+  const labels = new Map(graph.nodes.map((n) => [n.id, n.label]));
   const short = (s: string) => (s.length > 27 ? `${s.slice(0, 26)}…` : s);
 
   return (
@@ -59,7 +60,7 @@ export function GraphView({ graph }: { graph: Graph }) {
             <thead><tr><Th>From</Th><Th>Relationship</Th><Th>To</Th><Th>Certainty</Th><Th>Evidence</Th></tr></thead>
             <tbody>
               {graph.edges.map((e, i) => (
-                <tr key={i}><Td mono>{e.source}</Td><Td>{e.type.toLowerCase().replace(/_/g, " ")}</Td><Td mono>{e.target}</Td><Td>{e.certainty.toLowerCase()}</Td><Td>{e.evidence}</Td></tr>
+                <tr key={i}><Td mono>{labels.get(e.source) ?? e.source}</Td><Td>{e.type.toLowerCase().replace(/_/g, " ")}</Td><Td mono>{labels.get(e.target) ?? e.target}</Td><Td>{e.certainty.toLowerCase()}</Td><Td>{e.evidence}</Td></tr>
               ))}
             </tbody>
           </table>
