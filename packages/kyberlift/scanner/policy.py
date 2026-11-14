@@ -459,6 +459,107 @@ _STATIC["py-pq-library"] = Classification(
 _STATIC["py-import-only"] = _STATIC["go-import-only"]
 
 
+# ---- Java (detection only; there are no Java recipes) ----
+
+_JAVA_REVIEW = " Kyberlift has no migration recipe for Java; expert review required."
+for _rule, _alg in {"java-rsa-key": "RSA", "java-ec-key": "elliptic-curve"}.items():
+    _STATIC[_rule] = Classification(
+        QV, RiskLevel.UNKNOWN,
+        f"{_alg} keys are quantum-vulnerable, but creating or loading a key does not show whether it is used for "
+        "signatures, encryption or key agreement, so exposure cannot be rated.",
+        f"An {_alg} key pair is generated or a key is loaded.",
+        "Trace where this key is used before choosing a migration path. Java 24 and later include ML-KEM and "
+        "ML-DSA in the JDK." + _JAVA_REVIEW,
+        MigrationStatus.NEEDS_CONTEXT,
+    )  # fmt: skip
+_STATIC["java-dsa-key"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    "DSA rests on the discrete logarithm problem, which Shor's algorithm would solve; it is also deprecated "
+    "in current standards.",
+    "A DSA key pair is generated or a key is loaded.",
+    f"Move off DSA; the standardised post-quantum signature schemes are {FIPS204_205}." + _JAVA_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+for _rule, _what in {
+    "java-rsa-sign": "RSA signatures are created or verified.",
+    "java-ecdsa-sign": "ECDSA signatures are created or verified.",
+    "java-dsa-sign": "DSA signatures are created or verified.",
+    "java-eddsa": "An EdDSA (Ed25519 or Ed448) key or signature is used.",
+    "java-jwt-sign": "A JSON Web Token library is given a public-key signature algorithm.",
+}.items():
+    _STATIC[_rule] = Classification(
+        QV, RiskLevel.MEDIUM,
+        "Classical signature: forgery needs a quantum computer while the signature is still relied upon.",
+        _what,
+        _SIG_NEXT.replace("No automated recipe is available yet; expert review required.", "").strip() + _JAVA_REVIEW,
+    )  # fmt: skip
+for _rule, _what in {
+    "java-rsa-encrypt": "RSA public-key encryption or decryption is set up.",
+    "java-ecies": "ECIES public-key encryption is set up.",
+    "java-key-agreement": "A classical key agreement (Diffie-Hellman family) is performed.",
+    "java-dh": "Finite-field Diffie-Hellman keys or parameters are created or loaded.",
+    "java-xdh": "An X25519 or X448 key-agreement key is generated or loaded.",
+}.items():
+    _STATIC[_rule] = Classification(
+        QV, RiskLevel.HIGH,
+        "Classical key establishment or public-key encryption: data recorded now can be decrypted once the "
+        "scheme is broken (harvest now, decrypt later).",
+        _what, _KEX_NEXT + _JAVA_REVIEW,
+    )  # fmt: skip
+_STATIC["java-pq"] = Classification(
+    QuantumRelevance.POST_QUANTUM, RiskLevel.INFORMATIONAL,
+    "A post-quantum algorithm is requested by name.",
+    "A post-quantum algorithm is requested from the JCA. Kyberlift does not check that the provider supplies "
+    "it or that the surrounding protocol uses it correctly.",
+    "No migration needed for the algorithm choice; review the protocol design separately.",
+    MigrationStatus.NOT_APPLICABLE,
+)  # fmt: skip
+_STATIC["java-jca-unresolved"] = Classification(
+    QuantumRelevance.NOT_DETERMINED, RiskLevel.UNKNOWN,
+    "This JCA factory always deals with public-key cryptography, but the algorithm name is not a literal or "
+    "a constant of this file, so it could not be read from the source.",
+    "A public-key JCA factory is called with an algorithm name the scanner could not resolve.",
+    "Find where the algorithm name comes from (configuration, another class) and classify it by hand.",
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["java-tls-context"] = Classification(
+    QuantumRelevance.NOT_DETERMINED, RiskLevel.UNKNOWN,
+    "The key exchange groups of a Java TLS connection come from the JDK that runs the code. JDK 27 and later "
+    "offer the hybrid group X25519MLKEM768 first by default (JEP 527); older JDKs offer classical groups only. "
+    "The JDK version, and any jdk.tls.namedGroups setting, are properties of the deployment, not of this source. "
+    "A context limited to TLS 1.2 cannot use a hybrid group at all.",
+    "A TLS context is obtained with the JDK's default named groups.",
+    "Check the JDK version of each deployment and whether jdk.tls.namedGroups is set. On JDK 27 or later, "
+    "confirm with a handshake test that a hybrid group is negotiated with your real peers. " + _PEER_NOTE,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["java-import-only"] = _STATIC["go-import-only"]
+
+
+def _classify_java_groups(attrs: dict[str, Any]) -> Classification:
+    groups = ", ".join(attrs.get("named_groups", []))
+    if attrs.get("hybrid_listed"):
+        return Classification(
+            QuantumRelevance.HYBRID_POST_QUANTUM, RiskLevel.INFORMATIONAL,
+            f"The TLS named groups include a hybrid post-quantum group ({groups})"
+            + ("; classical groups are listed too, so a peer without support still negotiates one. "
+               if attrs.get("classical_listed") else ". ")
+            + _PEER_NOTE,
+            "TLS parameters explicitly list a hybrid post-quantum named group.",
+            "Confirm with a handshake test against your real peers that it is negotiated.",
+            MigrationStatus.NOT_APPLICABLE,
+        )  # fmt: skip
+    return Classification(
+        QV, RiskLevel.HIGH,
+        f"setNamedGroups pins the TLS key exchange to classical groups only ({groups}), so a hybrid post-quantum "
+        "group is never offered even on a JDK that offers one by default. Recorded sessions are exposed to "
+        "harvest-now-decrypt-later.",
+        "TLS parameters restrict key exchange to classical named groups.",
+        "Review why the list is pinned. On JDK 27 or later, add X25519MLKEM768 ahead of the classical groups or "
+        "remove the call to use the JDK defaults. " + _PEER_NOTE + _JAVA_REVIEW,
+    )  # fmt: skip
+
+
 def _classify_py_curve(attrs: dict[str, Any]) -> Classification:
     curve = attrs.get("curve", "")
     if attrs.get("hybrid_listed"):
@@ -522,6 +623,8 @@ def _classify_ssh_kex(attrs: dict[str, Any]) -> Classification:
 
 
 def classify(rule_id: str, attrs: dict[str, Any], ctx: ModuleContext) -> Classification:
+    if rule_id == "java-tls-named-groups":
+        return _classify_java_groups(attrs)
     if rule_id == "py-tls-ecdh-curve":
         return _classify_py_curve(attrs)
     if rule_id == "go-ssh-kex":

@@ -392,3 +392,24 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * No Python recipes and none planned in this step. Rule ids are prefixed `py-`, so the Go recipes
   cannot match them, and the planner sends every Python finding to expert review.
 * Measured on a held-out set written afterwards and scored once: precision 0.90, recall 0.56.
+
+## ADR-028 — Java is scanned at token level, detection only
+* No Java parser ships with Python, and adding one (a third-party package or a JDK-based helper)
+  would bring a dependency or a second toolchain for a detection-only feature. JCA names its
+  algorithms in string literals, which a tokenizer can read reliably, so the analyzer tokenizes and
+  matches `Class.getInstance("...")`. It is described everywhere as token-level, not as a parser.
+* The tokenizer handles comments, string and character literals and text blocks, so code-looking
+  text inside them is never matched. An unterminated literal ends the scan and is reported as a
+  parse error; findings before that point are kept and marked partial.
+* A class is resolved only through the file's imports (by name, one wildcard, or a fully qualified
+  name). A name the file declares or imports from elsewhere is never resolved. Without a symbol
+  table this cannot see a same-package class shadowing a wildcard import; that is accepted.
+* A `String` constant of the same file, assigned once, is followed. Anything else is "not
+  statically resolved": reported for the factories that are always public-key, silent for `Cipher`.
+  On the held-out set this produced the two false alarms (a concatenation and a ternary).
+* `SSLContext` is rated UNKNOWN: named groups come from the JDK at run time (hybrid by default from
+  JDK 27, JEP 527) and from `jdk.tls.namedGroups`.
+* The shared repository walk moved to `scanner/walk.py`, used by the Python and Java analyzers.
+* Verified: the 23 benchmark files that need only the JDK compile with javac 21. Not verified: the
+  9 that use third-party libraries were not compiled, and the analyzer has not been run on a real
+  Java project.

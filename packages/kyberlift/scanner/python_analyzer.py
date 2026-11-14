@@ -19,12 +19,12 @@ interpreter is reported as a parse error rather than guessed at.
 from __future__ import annotations
 
 import ast
-import os
 import platform
-import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-python-analyzer"
 ANALYZER_VERSION = "0.1.0"
@@ -384,74 +384,19 @@ def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None
 
 def run_python_analyzer(root: Path, *, max_file_size: int, max_files: int) -> dict[str, Any]:
     """Walk ``root`` and analyse every .py file. Same output shape as the Go analyzer."""
-    findings: list[dict[str, Any]] = []
-    skipped_files: list[dict[str, str]] = []
-    skipped_dirs: list[dict[str, str]] = []
-    parse_errors: list[dict[str, str]] = []
-    scanned = 0
-    truncated = False
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        rel_dir = Path(dirpath).relative_to(root)
-        keep = []
-        for d in sorted(dirnames):
-            rel = (rel_dir / d).as_posix()
-            full = Path(dirpath) / d
-            if full.is_symlink():
-                continue
-            if d in IGNORED_DIRS or d.startswith(".") or (full / "pyvenv.cfg").is_file():
-                skipped_dirs.append({"path": rel, "reason": "ignored directory"})
-                continue
-            keep.append(d)
-        dirnames[:] = keep
-        for name in sorted(filenames):
-            if not name.endswith(".py"):
-                continue
-            full = Path(dirpath) / name
-            rel = (rel_dir / name).as_posix()
-            try:
-                st = full.lstat()
-            except OSError as exc:
-                skipped_files.append({"path": rel, "reason": f"unreadable: {type(exc).__name__}"})
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                skipped_files.append({"path": rel, "reason": "symlink not followed"})
-                continue
-            if not stat.S_ISREG(st.st_mode):
-                skipped_files.append({"path": rel, "reason": "not a regular file"})
-                continue
-            if st.st_size > max_file_size:
-                skipped_files.append(
-                    {"path": rel, "reason": f"file larger than limit ({st.st_size} > {max_file_size} bytes)"}
-                )
-                continue
-            if scanned >= max_files:
-                truncated = True
-                break
-            try:
-                src = full.read_bytes().decode("utf-8")
-            except UnicodeDecodeError:
-                skipped_files.append({"path": rel, "reason": "not UTF-8 text"})
-                continue
-            except OSError as exc:
-                skipped_files.append({"path": rel, "reason": f"unreadable: {type(exc).__name__}"})
-                continue
-            scanned += 1
-            found, error = analyze_source(rel, src)
-            if error:
-                parse_errors.append({"file_path": rel, "message": error})
-            findings.extend(found)
-        if truncated:
-            break
-    findings.sort(key=lambda r: (r["file_path"], r["start_line"], r["start_column"], r["rule_id"]))
+    result = walk_and_analyze(
+        root,
+        suffix=".py",
+        ignored_dirs=IGNORED_DIRS,
+        analyze=analyze_source,
+        max_file_size=max_file_size,
+        max_files=max_files,
+        is_ignored_dir=lambda d: (d / "pyvenv.cfg").is_file(),  # a virtual environment under any name
+    )
     return {
         "language": "python",
         "analyzer": ANALYZER_NAME,
         "analyzer_version": ANALYZER_VERSION,
         "analyzer_runtime": f"python{platform.python_version()}",
-        "files_scanned": scanned,
-        "skipped_files": skipped_files,
-        "skipped_dirs": skipped_dirs,
-        "parse_errors": parse_errors,
-        "truncated": truncated,
-        "findings": findings,
+        **result,
     }

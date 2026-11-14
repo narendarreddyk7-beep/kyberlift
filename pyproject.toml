@@ -52,6 +52,7 @@ ignore = ["S101", "B008"]
 "packages/kyberlift/verifier/engine.py" = ["E501", "S603"]  # fixed argv, trusted fixtures only
 "packages/kyberlift/patch_engine/testgen.py" = ["E501"]  # embedded Go source
 "packages/kyberlift/scanner/python_analyzer.py" = ["E501"]  # rule tables
+"packages/kyberlift/scanner/java_analyzer.py" = ["E501"]  # rule tables
 "packages/kyberlift/scanner/policy.py" = ["E501"]  # classification tables
 
 [tool.mypy]

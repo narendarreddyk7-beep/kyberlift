@@ -8,6 +8,10 @@
   or verification named by `result_kind` and `result_id`. The CLI is unaffected.
 
 ### Added
+- Java scanning, detection only: JCA factories (`KeyPairGenerator`, `KeyFactory`, `Signature`,
+  `Cipher`, `KeyAgreement`, `KEM`), `SSLContext`, `setNamedGroups`, jjwt/Nimbus/auth0 JWT constants
+  and part of Bouncy Castle. Token-level, no JDK needed, no recipes. Held-out precision 0.82,
+  recall 0.50.
 - Python scanning, detection only: `cryptography`, PyCryptodome, PyJWT, python-jose, PyNaCl,
   paramiko keys, python-ecdsa, `ssl` and post-quantum libraries. Parsed with `ast`, never run.
   No Python recipes: findings go to expert review. Held-out precision 0.90, recall 0.56.

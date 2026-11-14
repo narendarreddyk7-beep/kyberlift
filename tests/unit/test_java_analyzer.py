@@ -1,0 +1,220 @@
+"""The Java analyzer: what it reports, and above all what it must not."""
+
+import pytest
+from kyberlift.scanner import scan_path
+from kyberlift.scanner.java_analyzer import FACTORIES, analyze_source, classify_algorithm, run_java_analyzer, tokenize
+
+
+def rules(src: str, rel: str = "A.java") -> list[str]:
+    return [f["rule_id"] for f in analyze_source(rel, src)[0]]
+
+
+def cls(imports: str, body: str) -> str:
+    return f"package p;\n{imports}\nclass A {{ void f(String dyn) throws Exception {{ {body} }} }}\n"
+
+
+@pytest.mark.parametrize(
+    ("factory", "name", "want"),
+    [
+        ("java.security.KeyPairGenerator", "RSA", "java-rsa-key"),
+        ("java.security.KeyPairGenerator", "EC", "java-ec-key"),
+        ("java.security.KeyPairGenerator", "DiffieHellman", "java-dh"),
+        ("java.security.KeyPairGenerator", "XDH", "java-xdh"),
+        ("java.security.KeyPairGenerator", "ML-KEM-768", "java-pq"),
+        ("java.security.KeyFactory", "Ed25519", "java-eddsa"),
+        ("java.security.Signature", "SHA256withRSA", "java-rsa-sign"),
+        ("java.security.Signature", "SHA256withRSAandMGF1", "java-rsa-sign"),
+        ("java.security.Signature", "RSASSA-PSS", "java-rsa-sign"),
+        ("java.security.Signature", "SHA384withECDSAinP1363Format", "java-ecdsa-sign"),
+        ("java.security.Signature", "SHA256withDSA", "java-dsa-sign"),
+        ("java.security.Signature", "ML-DSA-65", "java-pq"),
+        ("javax.crypto.Cipher", "RSA/ECB/PKCS1Padding", "java-rsa-encrypt"),
+        ("javax.crypto.Cipher", "ECIES", "java-ecies"),
+        ("javax.crypto.KeyAgreement", "X25519", "java-key-agreement"),
+        ("javax.crypto.KEM", "DHKEM", "java-key-agreement"),
+        ("javax.crypto.KEM", "ML-KEM", "java-pq"),
+    ],
+)
+def test_jca_standard_names_map_to_rules(factory, name, want):
+    rule = classify_algorithm(factory, name)
+    assert rule is not None and rule.rule_id == want and rule.operation == FACTORIES[factory]
+
+
+@pytest.mark.parametrize(
+    ("factory", "name"),
+    [
+        ("javax.crypto.Cipher", "AES/GCM/NoPadding"),
+        ("javax.crypto.Cipher", "ChaCha20-Poly1305"),
+        ("javax.crypto.Cipher", "AESWrap"),
+        ("java.security.Signature", "HmacSHA256"),  # not a signature algorithm at all
+        ("java.security.KeyFactory", "AES"),
+        ("java.security.Signature", "SM3withSM2"),  # not in the table: say nothing rather than guess
+    ],
+)
+def test_symmetric_and_unknown_names_are_not_reported(factory, name):
+    assert classify_algorithm(factory, name) is None
+
+
+def test_a_class_is_resolved_only_when_the_imports_settle_it():
+    call = 'Signature.getInstance("SHA256withRSA");'
+    assert rules(cls("import java.security.Signature;", call)) == ["java-rsa-sign"]
+    assert rules(cls("import java.security.*;", call)) == ["java-rsa-sign"]
+    assert rules(cls("", "java.security." + call)) == ["java-rsa-sign"]
+    # Not imported: it is a class of the file's own package.
+    assert rules(cls("", call)) == []
+    # Imported from somewhere else.
+    assert rules(cls("import com.acme.Signature;", call)) == []
+    assert rules(cls("import com.acme.*;", call)) == []
+    # Declared in this very file, even with the JCA package wildcard-imported.
+    declared = "package p;\nimport java.security.*;\nclass Signature { static Object getInstance(String s) { return null; } }\n"
+    assert rules(declared + 'class B { Object f() { return Signature.getInstance("SHA256withRSA"); } }\n') == []
+    # Imported twice from different places.
+    assert rules(cls("import java.security.Signature;\nimport com.acme.Signature;", call)) == []
+
+
+def test_text_inside_comments_strings_and_text_blocks_is_not_code():
+    body = (
+        '// Signature.getInstance("SHA256withRSA");\n'
+        '/* Signature.getInstance("SHA256withRSA"); */\n'
+        'String a = "Signature.getInstance(\\"SHA256withRSA\\")";\n'
+        'String b = """\n  Signature.getInstance("SHA256withRSA");\n  """;\n'
+        "char c = '\"';\n"
+        'Signature.getInstance("SHA256withECDSA");'
+    )
+    found, error = analyze_source("A.java", cls("import java.security.Signature;", body))
+    assert error is None and [f["rule_id"] for f in found] == ["java-ecdsa-sign"]
+
+
+def test_the_algorithm_is_followed_through_a_constant_but_not_a_reassigned_one():
+    imp = "import java.security.Signature;"
+    const = (
+        "package p;\n"
+        + imp
+        + '\nclass A { static final String ALG = "SHA256withRSA"; Object f() throws Exception { return Signature.getInstance(ALG); } }'
+    )
+    (f,) = analyze_source("A.java", const)[0]
+    assert f["rule_id"] == "java-rsa-sign" and "String constant" in f["assumptions"][0]
+    reassigned = cls(imp, 'String alg = "SHA256withRSA"; alg = dyn; Signature.getInstance(alg);')
+    assert rules(reassigned) == ["java-jca-unresolved"]
+
+
+def test_an_unresolved_name_is_reported_only_for_factories_that_are_always_public_key():
+    imports = "import java.security.*;\nimport javax.crypto.*;"
+    assert rules(cls(imports, "KeyPairGenerator.getInstance(dyn);")) == ["java-jca-unresolved"]
+    assert rules(cls(imports, "KeyAgreement.getInstance(dyn);")) == ["java-jca-unresolved"]
+    assert rules(cls(imports, "Cipher.getInstance(dyn);")) == []  # usually AES: reporting it would be noise
+    assert rules(cls(imports, "KeyFactory.getInstance(dyn);")) == []
+    (f,) = analyze_source("A.java", cls(imports, "Signature.getInstance(dyn);"))[0]
+    assert f["confidence"] == "LOW" and f["cryptographic_purpose"] == "UNKNOWN"
+
+
+def test_evidence_location_snippet_and_test_file_flag():
+    src = cls("import java.security.KeyPairGenerator;", '\n    KeyPairGenerator.getInstance(\n        "EC", "BC");\n')
+    (f,) = analyze_source("svc/src/test/java/p/ATest.java", src)[0]
+    assert (f["start_line"], f["end_line"], f["start_column"]) == (4, 5, 5)
+    assert f["symbol"] == "java.security.KeyPairGenerator.getInstance" and f["library"] == "java.security"
+    assert '"EC", "BC"' in f["snippet"] and f["in_test_file"] is True and f["attributes"] == {"jca_algorithm": "EC"}
+    assert analyze_source("src/main/java/p/A.java", src)[0][0]["in_test_file"] is False
+
+
+def test_tls_named_groups_are_a_heuristic_and_say_so():
+    imp = "import javax.net.ssl.SSLParameters;"
+    (f,) = analyze_source(
+        "A.java", cls(imp, 'SSLParameters p = make(); p.setNamedGroups(new String[] {"X25519MLKEM768", "x25519"});')
+    )[0]
+    assert f["rule_id"] == "java-tls-named-groups" and f["confidence"] == "MEDIUM"
+    assert f["attributes"] == {
+        "named_groups": ["X25519MLKEM768", "x25519"],
+        "hybrid_listed": True,
+        "classical_listed": True,
+    }
+    assert "not resolved" in f["assumptions"][0]
+    assert rules(cls(imp, "make().setNamedGroups(groups);")) == []  # not a literal list
+    assert rules(cls("", 'x.setNamedGroups(new String[] {"x25519"});')) == []  # the file does not use javax.net.ssl
+
+
+def test_jwt_libraries_and_bouncy_castle():
+    assert rules(
+        cls("import io.jsonwebtoken.*;", "use(SignatureAlgorithm.PS256, SignatureAlgorithm.HS256, Jwts.SIG.EdDSA);")
+    ) == [
+        "java-jwt-sign",
+        "java-jwt-sign",
+    ]
+    assert rules(
+        cls("import com.auth0.jwt.algorithms.Algorithm;", "use(Algorithm.ECDSA384(k), Algorithm.HMAC256(s));")
+    ) == ["java-jwt-sign"]
+    bc = "import org.bouncycastle.crypto.signers.PSSSigner;\nimport org.bouncycastle.crypto.digests.SHA256Digest;"
+    # The digest import has no finding of its own, so it stays an informational note (it comes first: line order).
+    assert rules(cls(bc, "Object s = new PSSSigner(e, new SHA256Digest(), 32);")) == [
+        "java-import-only",
+        "java-rsa-sign",
+    ]
+    # Naming the class without constructing it is not a use.
+    assert rules(cls("import org.bouncycastle.crypto.signers.PSSSigner;", "PSSSigner s = null;")) == [
+        "java-import-only"
+    ]
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        'class A { String s = "never closed; }',
+        "class A { /* never closed ",
+        'class A { String s = """\n never closed',
+        "\x00\x01",
+        "}}}}((((",
+        "",
+    ],
+)
+def test_broken_source_never_raises(src):
+    toks, _ = tokenize(src)
+    found, error = analyze_source("A.java", src)
+    assert isinstance(toks, list) and isinstance(found, list) and (error is None or "unterminated" in error)
+
+
+def test_a_file_cut_off_mid_literal_keeps_what_came_before_and_is_reported():
+    src = cls("import java.security.Signature;", 'Signature.getInstance("SHA256withRSA"); String s = "open')
+    found, error = analyze_source("A.java", src)
+    assert error is not None and "unterminated string" in error
+    assert [f["rule_id"] for f in found] == ["java-rsa-sign"] and found[0]["attributes"]["partial_parse"] is True
+
+
+def test_the_walk_skips_build_output_and_scans_sources(tmp_path):
+    src = cls("import java.security.Signature;", 'Signature.getInstance("SHA256withRSA");')
+    for d in ["src/main/java/p", "target/generated-sources/p", "build/tmp", ".gradle/x"]:
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "A.java").write_text(src)
+    raw = run_java_analyzer(tmp_path, max_file_size=100_000, max_files=10)
+    assert [f["file_path"] for f in raw["findings"]] == ["src/main/java/p/A.java"] and raw["files_scanned"] == 1
+    assert {s["path"] for s in raw["skipped_dirs"]} == {"target", "build", ".gradle"}
+
+
+def test_a_repository_with_three_languages_gets_all_three(tmp_path):
+    from kyberlift.migration_planner import build_plan
+
+    (tmp_path / "go.mod").write_text("module example.test/mixed\n\ngo 1.24\n")
+    (tmp_path / "main.go").write_text(
+        'package main\n\nimport "crypto/rsa"\n\nfunc f() { rsa.GenerateKey(nil, 2048) }\n'
+    )
+    (tmp_path / "tool.py").write_text("from Crypto.PublicKey import RSA\nk = RSA.generate(2048)\n")
+    (tmp_path / "A.java").write_text(
+        cls(
+            "import javax.net.ssl.*;",
+            'SSLContext.getInstance("TLSv1.2"); p.setNamedGroups(new String[] {"secp256r1"});',
+        )
+    )
+    result = scan_path(tmp_path)
+    got = {(f.language, f.source_evidence.rule_id, f.risk_level.value) for f in result.findings}
+    assert got == {
+        ("go", "go-rsa-keygen", "UNKNOWN"),
+        ("python", "py-rsa-keygen", "UNKNOWN"),
+        ("java", "java-tls-context", "UNKNOWN"),
+        ("java", "java-tls-named-groups", "HIGH"),
+    }
+    assert [a.language for a in result.analyzers] == ["go", "python", "java"] and result.stats.files_scanned == 3
+    java = [f for f in result.findings if f.language == "java"]
+    assert all(
+        "no migration recipe for Java" in f.recommended_next_step or "JDK" in f.recommended_next_step for f in java
+    )
+    plan = build_plan(result)
+    assert len(plan.expert_review) >= 3  # Python and Java findings are never given a recipe

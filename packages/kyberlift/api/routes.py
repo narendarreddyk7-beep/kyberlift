@@ -653,7 +653,7 @@ def build_router(
             "authentication": " + ".join(a for a in auth if a) or "disabled (local single-user mode, loopback only)",
             "allowed_hosts": list(settings.allowed_hosts),
             "database": settings.database_url.split("://")[0],
-            "scanner": {"languages": ["go", "python (detection only)"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
+            "scanner": {"languages": ["go", "python (detection only)", "java (detection only)"], "max_file_size_bytes": 1_048_576, "max_files": 20_000,
                         "ignored_directories": ["vendor", "node_modules", "testdata", "third_party", ".*", "_*"]},
             "verification": (f"Any registered repository, inside the sandbox (runtime {settings.sandbox.runtime}, "
                              f"image {settings.sandbox.image})") if settings.sandbox else

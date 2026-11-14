@@ -182,7 +182,7 @@ def test_a_repository_with_both_languages_gets_both(tmp_path):
         ("go", "go-rsa-keygen"),
         ("python", "py-rsa-keygen"),
     }
-    assert [a.language for a in result.analyzers] == ["go", "python"] and result.stats.files_scanned == 3
+    assert [a.language for a in result.analyzers] == ["go", "python", "java"] and result.stats.files_scanned == 3
     assert [(p.file_path) for p in result.parse_errors] == ["broken.py"]
     py = next(f for f in result.findings if f.language == "python")
     assert "no migration recipe for Python" in py.recommended_next_step

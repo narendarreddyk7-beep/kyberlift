@@ -39,11 +39,13 @@ SETS = {
     "fixtures": ROOT / "examples" / "go",
     "python-held-out": ROOT / "tests" / "benchmark" / "python-held-out",
     "python": ROOT / "tests" / "benchmark" / "python",
+    "java-held-out": ROOT / "tests" / "benchmark" / "java-held-out",
+    "java": ROOT / "tests" / "benchmark" / "java",
 }
-HELD_OUT = ("held-out", "python-held-out")
+HELD_OUT = ("held-out", "python-held-out", "java-held-out")
 DOC = ROOT / "docs" / "benchmark.md"
 WANT = re.compile(r"(?://|#)\s*want:\s*([a-z0-9\-, ]+)")
-INFO_ONLY = {"go-import-only", "py-import-only"}
+INFO_ONLY = {"go-import-only", "py-import-only", "java-import-only"}
 SKIP_DIRS = {"vendor", "testdata", "node_modules"}
 
 Key = tuple[str, int, str]  # file, line, rule
@@ -92,7 +94,7 @@ class SetResult:
 
 def labels(case_dir: Path) -> set[Key]:
     out: set[Key] = set()
-    for f in sorted([*case_dir.rglob("*.go"), *case_dir.rglob("*.py")]):
+    for f in sorted([*case_dir.rglob("*.go"), *case_dir.rglob("*.py"), *case_dir.rglob("*.java")]):
         rel = f.relative_to(case_dir)
         if SKIP_DIRS & set(rel.parts[:-1]):
             continue  # out of scope by design; labelling them would be scoring a policy choice
@@ -167,10 +169,10 @@ counts below no longer match the scanner.
 
 ## What is measured
 
-Each repository is a small Go module or Python package with `// want: rule-id` (Go) or
-`# want: rule-id` (Python) comments on the lines where a reviewer
+Each repository is a small Go module, Python package or Java source tree with `// want: rule-id`
+(Go, Java) or `# want: rule-id` (Python) comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
-label. `go-import-only` and `py-import-only` notes are informational and left out of the scores
+label. `go-import-only`, `py-import-only` and `java-import-only` notes are informational and left out of the scores
 ({info} such notes in the held-out set).
 
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
@@ -204,8 +206,13 @@ optimistic by construction.
 optimistic by construction, like the Go fixtures. **python-held-out** was written after the analyzer
 and scored once; nothing was changed afterwards. One of its cases counts twice against the scanner:
 `padding.PKCS1v15()` passed straight to `sign()` is reported as "RSA PKCS#1 v1.5, purpose unknown"
-where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. That is the
-only false alarm in any set, and it is a real use of RSA reported under a less specific rule.
+where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. It is a
+real use of RSA reported under a less specific rule.
+
+**java** and **java-held-out** follow the same method for the Java analyzer. Its two held-out false
+alarms are both "algorithm not statically resolved" on lines where a human can read the answer
+(`"SHA256" + "withRSA"`, and a ternary between two literals): the scanner says "cannot tell" where a
+reviewer can tell, which is scored as a miss and a false alarm.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.

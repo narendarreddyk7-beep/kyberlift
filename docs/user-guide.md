@@ -40,6 +40,20 @@ and SSH fields set by assignment; dependencies and vendored code; runtime config
 `vendor`, `node_modules`, `testdata`, `third_party`, directories starting with `.` or `_`,
 symlinks, and files over 1 MiB (configurable).
 
+**Java is detection only.** `.java` files are split into tokens (comments, strings and text blocks
+are handled, so text inside them is never taken for code); this is not a Java parser and no JDK is
+needed. A class name is resolved only when the file imports it, by name or through one wildcard
+import, or writes it fully qualified; a class the file declares itself or imports from elsewhere is
+not resolved. Reported: `getInstance("...")` on `KeyPairGenerator`, `KeyFactory`, `Signature`,
+`Cipher`, `KeyAgreement` and `KEM` when the name is a literal or a `String` constant of the same
+file; `SSLContext`; literal `setNamedGroups` lists; jjwt, Nimbus and auth0 JWT algorithm constants;
+and a small set of Bouncy Castle lightweight classes. When the name of an always-public-key factory
+cannot be read, the finding says so ("algorithm not statically resolved") instead of guessing; for
+`Cipher`, which is mostly symmetric, nothing is reported. Not followed: names built by
+concatenation or a ternary, constants in other classes, static imports, HTTP clients' default TLS,
+`jdk.tls.namedGroups` set as a system property, Kotlin and Scala. No Java recipes: every Java
+finding goes to expert review. Build output (`target`, `build`, `out`) is skipped.
+
 **Python is detection only.** `.py` files are parsed with the standard library `ast` module and
 never imported or run. A finding needs a name that resolves, through the file's own imports, to a
 documented symbol of `cryptography`, PyCryptodome, PyJWT, python-jose, PyNaCl, paramiko,

@@ -1,0 +1,519 @@
+"""Detection-only analyzer for Java source.
+
+Java's cryptography API (JCA/JCE) names its algorithms in string literals:
+``KeyPairGenerator.getInstance("RSA")``. This analyzer splits a file into tokens
+(comments, strings, text blocks and character literals are handled, so nothing
+inside them is mistaken for code), resolves class names through the file's
+``import`` statements, and reads those literals. It is not a Java parser and does
+no type inference.
+
+A class name is resolved only when the file imports it (by name, or through a
+wildcard import of exactly one package that has it) or writes it fully
+qualified. A name the file declares itself, or imports from somewhere else, is
+never resolved. An algorithm given as a ``String`` constant of the same file is
+followed; anything else is reported as "not statically resolved" for the
+factories that are always public-key (KeyPairGenerator, Signature, KeyAgreement,
+KEM) and not reported at all for ``Cipher``, which is mostly symmetric.
+
+There are no migration recipes for Java: every finding goes to expert review.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from kyberlift.scanner.walk import walk_and_analyze
+
+ANALYZER_NAME = "kyberlift-java-analyzer"
+ANALYZER_VERSION = "0.1.0"
+IGNORED_DIRS = frozenset({"node_modules", "vendor", "third_party", "target", "build", "out", "generated"})
+MAX_SNIPPET_LINES = 12
+
+KEYS, KEX, SIGN, ENC, KEM, TLS, UNKNOWN = (
+    "KEY_GENERATION",
+    "KEY_ESTABLISHMENT",
+    "DIGITAL_SIGNATURE",
+    "PUBLIC_KEY_ENCRYPTION",
+    "KEY_ENCAPSULATION",
+    "TLS_CONFIGURATION",
+    "UNKNOWN",
+)
+
+
+@dataclass(frozen=True)
+class Rule:
+    rule_id: str
+    algorithm: str
+    purpose: str
+    operation: str
+
+
+# JCA factories whose getInstance(String) names an algorithm, and what each one does with it.
+FACTORIES = {
+    "java.security.KeyPairGenerator": "key-generation",
+    "java.security.KeyFactory": "key-import",
+    "java.security.Signature": "sign-or-verify",
+    "javax.crypto.KeyAgreement": "key-agreement",
+    "javax.crypto.Cipher": "encrypt-or-decrypt",
+    "javax.crypto.KEM": "encapsulate-or-decapsulate",
+}
+ALWAYS_PUBLIC_KEY = {
+    "java.security.KeyPairGenerator",
+    "java.security.Signature",
+    "javax.crypto.KeyAgreement",
+    "javax.crypto.KEM",
+}
+SSL_CONTEXT = "javax.net.ssl.SSLContext"
+
+_BC = "org.bouncycastle.crypto."
+BOUNCY_CASTLE: dict[str, Rule] = {
+    _BC + "generators.RSAKeyPairGenerator": Rule("java-rsa-key", "RSA", KEYS, "key-generation"),
+    _BC + "generators.ECKeyPairGenerator": Rule(
+        "java-ec-key", "Elliptic curve (ECDSA or ECDH)", KEYS, "key-generation"
+    ),
+    _BC + "generators.X25519KeyPairGenerator": Rule("java-xdh", "X25519", KEX, "key-generation"),
+    _BC + "generators.Ed25519KeyPairGenerator": Rule("java-eddsa", "Ed25519", SIGN, "key-generation"),
+    _BC + "signers.Ed25519Signer": Rule("java-eddsa", "Ed25519", SIGN, "sign-or-verify"),
+    _BC + "signers.ECDSASigner": Rule("java-ecdsa-sign", "ECDSA", SIGN, "sign-or-verify"),
+    _BC + "signers.RSADigestSigner": Rule("java-rsa-sign", "RSA-PKCS1v15", SIGN, "sign-or-verify"),
+    _BC + "signers.PSSSigner": Rule("java-rsa-sign", "RSA-PSS", SIGN, "sign-or-verify"),
+    _BC + "agreement.X25519Agreement": Rule("java-key-agreement", "X25519", KEX, "key-agreement"),
+    _BC + "agreement.ECDHBasicAgreement": Rule("java-key-agreement", "ECDH", KEX, "key-agreement"),
+    _BC + "encodings.OAEPEncoding": Rule("java-rsa-encrypt", "RSA-OAEP", ENC, "encrypt-or-decrypt"),
+}
+
+# JWT libraries: the constant (or factory method) names the algorithm.
+JWT_CONSTANT_CLASSES = {"io.jsonwebtoken.SignatureAlgorithm", "com.nimbusds.jose.JWSAlgorithm"}
+JWT_SIG_HOLDER = "io.jsonwebtoken.Jwts"  # Jwts.SIG.RS256
+JWT_AUTH0 = "com.auth0.jwt.algorithms.Algorithm"  # Algorithm.RSA256(key)
+JWT_NAMES = {
+    **dict.fromkeys(("RS256", "RS384", "RS512"), "RSA-PKCS1v15"),
+    **dict.fromkeys(("PS256", "PS384", "PS512"), "RSA-PSS"),
+    **dict.fromkeys(("ES256", "ES256K", "ES384", "ES512"), "ECDSA"),
+    **dict.fromkeys(("EdDSA", "Ed25519"), "Ed25519"),
+}
+AUTH0_NAMES = {
+    **dict.fromkeys(("RSA256", "RSA384", "RSA512"), "RSA-PKCS1v15"),
+    **dict.fromkeys(("ECDSA256", "ECDSA256K", "ECDSA384", "ECDSA512"), "ECDSA"),
+}
+
+KNOWN = {*FACTORIES, SSL_CONTEXT, *BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
+_BY_SIMPLE: dict[str, list[str]] = {}
+for _fqn in sorted(KNOWN):
+    _BY_SIMPLE.setdefault(_fqn.rsplit(".", 1)[1], []).append(_fqn)
+
+WATCHED_PREFIXES = {
+    "org.bouncycastle.": "Bouncy Castle",
+    "io.jsonwebtoken.": "JWT (jjwt)",
+    "com.nimbusds.jose.": "JWT (Nimbus JOSE)",
+    "com.auth0.jwt.": "JWT (auth0)",
+}
+HYBRID_GROUP_MARKERS = ("mlkem", "kyber")
+_PQ = re.compile(r"^(ML-KEM|ML-DSA|SLH-DSA|KYBER|DILITHIUM|SPHINCS|FALCON|HSS/LMS|LMS|XMSS)", re.IGNORECASE)
+
+
+def classify_algorithm(factory: str, name: str) -> Rule | None:
+    """The rule for one JCA standard algorithm name, or None when it is symmetric or not recognised."""
+    op = FACTORIES[factory]
+    n = name.strip().upper()
+    if _PQ.match(n):
+        return Rule("java-pq", name, KEM if "KEM" in n or "KYBER" in n else SIGN, op)
+    if factory == "javax.crypto.Cipher":
+        head = n.split("/", 1)[0]
+        if head == "RSA":
+            return Rule("java-rsa-encrypt", f"RSA ({name})", ENC, op)
+        if head.startswith("ECIES"):
+            return Rule("java-ecies", f"ECIES ({name})", ENC, op)
+        return None
+    if factory == "java.security.Signature":
+        if n in {"RSASSA-PSS"} or "WITHRSA" in n:
+            return Rule("java-rsa-sign", f"RSA ({name})", SIGN, op)
+        if "WITHECDSA" in n or n == "ECDSA":
+            return Rule("java-ecdsa-sign", f"ECDSA ({name})", SIGN, op)
+        if "WITHDSA" in n or n == "DSA":
+            return Rule("java-dsa-sign", f"DSA ({name})", SIGN, op)
+        if n in {"ED25519", "ED448", "EDDSA"}:
+            return Rule("java-eddsa", name, SIGN, op)
+        return None
+    if factory in {"javax.crypto.KeyAgreement", "javax.crypto.KEM"}:
+        if n in {"ECDH", "ECDHC", "ECMQV", "DH", "DIFFIEHELLMAN", "X25519", "X448", "XDH", "DHKEM"}:
+            return Rule("java-key-agreement", name, KEX, op)
+        return None
+    # KeyPairGenerator and KeyFactory
+    if n in {"RSA", "RSASSA-PSS"}:
+        return Rule("java-rsa-key", "RSA", KEYS, op)
+    if n in {"EC", "ECDSA", "ECDH"}:
+        return Rule("java-ec-key", "Elliptic curve (ECDSA or ECDH)", KEYS, op)
+    if n == "DSA":
+        return Rule("java-dsa-key", "DSA", KEYS, op)
+    if n in {"DH", "DIFFIEHELLMAN"}:
+        return Rule("java-dh", "Diffie-Hellman", KEX, op)
+    if n in {"X25519", "X448", "XDH"}:
+        return Rule("java-xdh", name, KEX, op)
+    if n in {"ED25519", "ED448", "EDDSA"}:
+        return Rule("java-eddsa", name, SIGN, op)
+    return None
+
+
+# ---- tokens ----
+
+
+@dataclass(frozen=True)
+class Tok:
+    kind: str  # "id", "str", "num", "char" or "p" (punctuation)
+    text: str  # identifier, decoded string value, or the punctuation character
+    line: int
+    col: int
+
+
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "s": " ", "0": "\0", '"': '"', "'": "'", "\\": "\\"}
+
+
+def tokenize(src: str) -> tuple[list[Tok], str | None]:
+    """Tokens of a Java file. Never raises; an unterminated literal or comment ends the scan with a message."""
+    toks: list[Tok] = []
+    i, n, line, col = 0, len(src), 1, 1
+
+    def advance(k: int) -> None:
+        nonlocal i, line, col
+        for ch in src[i : i + k]:
+            if ch == "\n":
+                line, col = line + 1, 1
+            else:
+                col += 1
+        i += k
+
+    while i < n:
+        ch = src[i]
+        if ch in " \t\r\n\f":
+            advance(1)
+        elif src.startswith("//", i):
+            end = src.find("\n", i)
+            advance((end if end != -1 else n) - i)
+        elif src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            if end == -1:
+                return toks, f"line {line}: unterminated comment"
+            advance(end + 2 - i)
+        elif src.startswith('"""', i):
+            end = src.find('"""', i + 3)
+            while end != -1 and src[end - 1] == "\\":
+                end = src.find('"""', end + 1)
+            if end == -1:
+                return toks, f"line {line}: unterminated text block"
+            toks.append(Tok("str", src[i + 3 : end], line, col))
+            advance(end + 3 - i)
+        elif ch == '"' or ch == "'":
+            j, out = i + 1, []
+            while j < n and src[j] != ch and src[j] != "\n":
+                if src[j] == "\\" and j + 1 < n:
+                    out.append(_ESCAPES.get(src[j + 1], src[j + 1]))
+                    j += 2
+                else:
+                    out.append(src[j])
+                    j += 1
+            if j >= n or src[j] != ch:
+                return toks, f"line {line}: unterminated {'string' if ch == chr(34) else 'character'} literal"
+            toks.append(Tok("str" if ch == '"' else "char", "".join(out), line, col))
+            advance(j + 1 - i)
+        elif ch.isalpha() or ch in "_$":
+            j = i + 1
+            while j < n and (src[j].isalnum() or src[j] in "_$"):
+                j += 1
+            toks.append(Tok("id", src[i:j], line, col))
+            advance(j - i)
+        elif ch.isdigit():
+            j = i + 1
+            while j < n and (src[j].isalnum() or src[j] in "._"):
+                j += 1
+            toks.append(Tok("num", src[i:j], line, col))
+            advance(j - i)
+        else:
+            toks.append(Tok("p", ch, line, col))
+            advance(1)
+    return toks, None
+
+
+# ---- one file ----
+
+
+@dataclass
+class _File:
+    rel: str
+    lines: list[str]
+    toks: list[Tok]
+    in_test: bool
+    partial: bool
+    imports: dict[str, str] = field(default_factory=dict)  # simple name -> fully qualified name
+    import_lines: dict[str, int] = field(default_factory=dict)
+    wildcards: set[str] = field(default_factory=set)
+    declared: set[str] = field(default_factory=set)
+    constants: dict[str, str] = field(default_factory=dict)
+    hit: set[str] = field(default_factory=set)
+    out: list[dict[str, Any]] = field(default_factory=list)
+
+    def snippet(self, start: int, end: int) -> str:
+        end = min(end, len(self.lines))
+        chosen = self.lines[start - 1 : min(end, start + MAX_SNIPPET_LINES - 1)]
+        return "\n".join((ln[:240] + "…") if len(ln) > 240 else ln for ln in chosen)
+
+    def emit(self, first: Tok, last: Tok, rule: Rule, symbol: str, kind: str, evidence: str, confidence: str,
+             assumptions: list[str] | None = None, attrs: dict[str, Any] | None = None) -> None:  # fmt: skip
+        self.hit.add(symbol)
+        self.out.append(
+            {
+                "language": "java", "rule_id": rule.rule_id, "file_path": self.rel,
+                "start_line": first.line, "end_line": last.line, "start_column": first.col,
+                "algorithm": rule.algorithm, "cryptographic_purpose": rule.purpose,
+                "library": symbol.rsplit(".", 2)[0] if symbol.count(".") >= 2 else symbol,
+                "symbol": symbol, "operation": rule.operation, "detection_kind": kind, "evidence_type": evidence,
+                "snippet": self.snippet(first.line, last.line), "confidence": confidence,
+                "attributes": {**(attrs or {}), **({"partial_parse": True} if self.partial else {})},
+                "assumptions": assumptions or [], "in_test_file": self.in_test,
+            }
+        )  # fmt: skip
+
+    def resolve(self, simple: str) -> str | None:
+        """Fully qualified name of a class written by its simple name, when the imports settle it."""
+        if simple in self.declared:
+            return None
+        if simple in self.imports:
+            fqn = self.imports[simple]
+            return fqn if fqn in KNOWN else None
+        candidates = [f for f in _BY_SIMPLE.get(simple, []) if f.rsplit(".", 1)[0] in self.wildcards]
+        return candidates[0] if len(candidates) == 1 else None
+
+
+def _is(tok: Tok | None, kind: str, text: str | None = None) -> bool:
+    return tok is not None and tok.kind == kind and (text is None or tok.text == text)
+
+
+def _header(f: _File) -> None:
+    """Imports, the type names this file declares, and its String constants."""
+    t = f.toks
+    assigned: dict[str, int] = {}
+    for i, tok in enumerate(t):
+        nxt = t[i + 1] if i + 1 < len(t) else None
+        if tok.kind != "id":
+            continue
+        if tok.text == "import" and (i == 0 or _is(t[i - 1], "p", ";") or _is(t[i - 1], "p", "}")):
+            j = i + 1
+            static = _is(t[j] if j < len(t) else None, "id", "static")
+            j += static
+            parts: list[str] = []
+            while j < len(t) and not _is(t[j], "p", ";"):
+                if t[j].kind == "id" or _is(t[j], "p", "*"):
+                    parts.append(t[j].text)
+                j += 1
+            if static or not parts:
+                continue  # static imports bring in members, which are not followed
+            if parts[-1] == "*":
+                f.wildcards.add(".".join(parts[:-1]))
+            else:
+                fqn = ".".join(parts)
+                if f.imports.get(parts[-1], fqn) != fqn:
+                    f.declared.add(parts[-1])  # imported twice from different places: ambiguous
+                f.imports[parts[-1]] = fqn
+                f.import_lines.setdefault(fqn, tok.line)
+        elif (
+            tok.text in {"class", "interface", "enum", "record"}
+            and _is(nxt, "id")
+            and not _is(t[i - 1] if i else None, "p", ".")
+        ):
+            f.declared.add(nxt.text)  # type: ignore[union-attr]
+        elif _is(nxt, "p", "=") and not _is(t[i + 2] if i + 2 < len(t) else None, "p", "="):
+            assigned[tok.text] = assigned.get(tok.text, 0) + 1
+            prev = t[i - 1] if i else None
+            value = t[i + 2] if i + 2 < len(t) else None
+            if _is(prev, "id", "String") and _is(value, "str") and _is(t[i + 3] if i + 3 < len(t) else None, "p", ";"):
+                f.constants[tok.text] = value.text  # type: ignore[union-attr]
+    for name, count in assigned.items():
+        if count > 1:
+            f.constants.pop(name, None)  # reassigned somewhere: not a constant
+
+
+def _chain(t: list[Tok], i: int) -> tuple[list[Tok], int]:
+    """The dotted name starting at t[i]: its identifier tokens and the index after it."""
+    parts = [t[i]]
+    j = i + 1
+    while j + 1 < len(t) and _is(t[j], "p", ".") and t[j + 1].kind == "id":
+        parts.append(t[j + 1])
+        j += 2
+    return parts, j
+
+
+def _closing(t: list[Tok], open_index: int) -> int:
+    depth = 0
+    for j in range(open_index, len(t)):
+        if _is(t[j], "p", "(") or _is(t[j], "p", "{") or _is(t[j], "p", "["):
+            depth += 1
+        elif _is(t[j], "p", ")") or _is(t[j], "p", "}") or _is(t[j], "p", "]"):
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(t) - 1
+
+
+def _first_argument(f: _File, open_index: int) -> tuple[str | None, str]:
+    """The literal value of the first argument of a call, following a String constant of this file.
+    Returns (value, how): how is "literal", "constant" or "unresolved"."""
+    t = f.toks
+    a = t[open_index + 1] if open_index + 1 < len(t) else None
+    after = t[open_index + 2] if open_index + 2 < len(t) else None
+    simple = _is(after, "p", ",") or _is(after, "p", ")")
+    if _is(a, "str") and simple:
+        return a.text, "literal"  # type: ignore[union-attr]
+    if _is(a, "id") and simple and a.text in f.constants:  # type: ignore[union-attr]
+        return f.constants[a.text], "constant"  # type: ignore[union-attr]
+    return None, "unresolved"
+
+
+def _scan(f: _File) -> None:
+    t = f.toks
+    i = 0
+    while i < len(t):
+        tok = t[i]
+        prev = t[i - 1] if i else None
+        if tok.kind != "id" or _is(prev, "p", "."):
+            # A member reached through a call result: context().getParams().setNamedGroups(...)
+            if (
+                tok.kind == "id"
+                and tok.text == "setNamedGroups"
+                and _is(t[i + 1] if i + 1 < len(t) else None, "p", "(")
+            ):
+                _named_groups(f, i)
+            i += 1
+            continue
+        if tok.text in {"import", "package"}:
+            while i < len(t) and not _is(t[i], "p", ";"):
+                i += 1
+            continue
+        parts, end = _chain(t, i)
+        names = [p.text for p in parts]
+        cls: str | None = None
+        rest: list[Tok] = []
+        for k in range(len(names), 1, -1):  # a fully qualified name written inline
+            if ".".join(names[:k]) in KNOWN:
+                cls, rest = ".".join(names[:k]), parts[k:]
+                break
+        if cls is None:
+            cls, rest = f.resolve(names[0]), parts[1:]
+        if cls is not None:
+            _use(f, cls, parts[0], rest, end, _is(prev, "id", "new"))
+        elif names[-1] == "setNamedGroups" and len(names) > 1 and _is(t[end] if end < len(t) else None, "p", "("):
+            _named_groups(f, end - 1)  # params.setNamedGroups(new String[] {"x25519"})
+        i = end
+    for fqn, line in sorted(f.import_lines.items(), key=lambda kv: kv[1]):
+        label = next((v for k, v in WATCHED_PREFIXES.items() if fqn.startswith(k)), None)
+        if fqn in KNOWN and fqn not in FACTORIES and fqn != SSL_CONTEXT:
+            label = label or fqn
+        if label is None or any(h.startswith(fqn) for h in f.hit):
+            continue
+        tok = Tok("id", "import", line, 1)
+        f.out.append(
+            {
+                "language": "java", "rule_id": "java-import-only", "file_path": f.rel, "start_line": line,
+                "end_line": line, "start_column": 1, "algorithm": label, "cryptographic_purpose": UNKNOWN,
+                "library": fqn.rsplit(".", 1)[0], "symbol": fqn, "operation": "", "detection_kind": "IMPORT_ONLY",
+                "evidence_type": "TOKEN_IMPORT", "snippet": f.snippet(tok.line, tok.line), "confidence": "LOW",
+                "attributes": {},
+                "assumptions": ["Class is imported but no supported cryptographic operation was detected in this file."],
+                "in_test_file": f.in_test,
+            }
+        )  # fmt: skip
+
+
+def _use(f: _File, cls: str, first: Tok, rest: list[Tok], end: int, after_new: bool) -> None:
+    t = f.toks
+    call = _is(t[end] if end < len(t) else None, "p", "(")
+    last = t[_closing(t, end)] if call else (rest[-1] if rest else first)
+    member = [r.text for r in rest]
+    if cls in FACTORIES and member == ["getInstance"] and call:
+        value, how = _first_argument(f, end)
+        symbol = cls + ".getInstance"
+        if value is None:
+            if cls in ALWAYS_PUBLIC_KEY:
+                f.emit(first, last, Rule("java-jca-unresolved", f"{cls.rsplit('.', 1)[1]} (algorithm not statically resolved)",
+                                         UNKNOWN, FACTORIES[cls]), symbol, "CONFIRMED_CALL", "TOKEN_CALL", "LOW",
+                       ["The algorithm name is not a string literal or a String constant of this file."])  # fmt: skip
+            return
+        rule = classify_algorithm(cls, value)
+        if rule is not None:
+            notes = (
+                ["The algorithm name comes from a String constant declared in this file."] if how == "constant" else []
+            )
+            f.emit(first, last, rule, symbol, "CONFIRMED_CALL", "TOKEN_CALL", "HIGH", notes, {"jca_algorithm": value})
+        return
+    if cls == SSL_CONTEXT and call and member in (["getInstance"], ["getDefault"]):
+        value, _ = _first_argument(f, end) if member == ["getInstance"] else (None, "")
+        f.emit(first, last, Rule("java-tls-context", "TLS key exchange (JDK default named groups)", TLS, "context-creation"),
+               f"{cls}.{member[0]}", "CONFIRMED_CALL", "TOKEN_CALL", "HIGH", None,
+               {"protocol": value} if value else {})  # fmt: skip
+        return
+    if cls in BOUNCY_CASTLE and after_new and not member and call:
+        f.emit(first, last, BOUNCY_CASTLE[cls], cls, "CONFIRMED_CALL", "TOKEN_NEW", "HIGH")
+        return
+    alg: str | None = None
+    if cls in JWT_CONSTANT_CLASSES and len(member) == 1:
+        alg = JWT_NAMES.get(member[0])
+    elif cls == JWT_SIG_HOLDER and len(member) == 2 and member[0] == "SIG":
+        alg = JWT_NAMES.get(member[1])
+    elif cls == JWT_AUTH0 and len(member) == 1 and call:
+        alg = AUTH0_NAMES.get(member[0])
+    if alg is not None:
+        f.emit(first, rest[-1], Rule("java-jwt-sign", f"{alg} ({member[-1]})", SIGN, "sign-or-verify"),
+               cls + "." + ".".join(member), "API_REFERENCE", "TOKEN_SELECTOR", "HIGH",
+               ["The constant names the algorithm; the signing happens inside the library."],
+               {"jwt_algorithm": member[-1]})  # fmt: skip
+
+
+def _named_groups(f: _File, i: int) -> None:
+    if "javax.net.ssl" not in f.wildcards and not any(v.startswith("javax.net.ssl.") for v in f.imports.values()):
+        return
+    t = f.toks
+    close = _closing(t, i + 1)
+    inner = t[i + 2 : close]
+    names = [x.text for x in inner if x.kind == "str"]
+    literal_only = all(
+        x.kind == "str" or (x.kind == "p" and x.text in "[]{},") or (x.kind == "id" and x.text in {"new", "String"})
+        for x in inner
+    )
+    if not names or not literal_only:
+        return
+    hybrid = any(m in n.lower() for n in names for m in HYBRID_GROUP_MARKERS)
+    classical = any(not any(m in n.lower() for m in HYBRID_GROUP_MARKERS) for n in names)
+    f.emit(t[i], t[close], Rule("java-tls-named-groups", "TLS named groups: " + ", ".join(names), TLS,
+                                "key-exchange-group-selection"), "javax.net.ssl.SSLParameters.setNamedGroups",
+           "HEURISTIC_METHOD_CALL", "TOKEN_METHOD_CALL", "MEDIUM",
+           ["The receiver is not resolved; setNamedGroups is matched by name in a file that imports javax.net.ssl."],
+           {"named_groups": names, "hybrid_listed": hybrid, "classical_listed": classical})  # fmt: skip
+
+
+def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Findings for one file, and a message when the file could only be read in part."""
+    toks, error = tokenize(src)
+    name = Path(rel).name
+    in_test = "/src/test/" in f"/{rel}" or name.endswith(("Test.java", "Tests.java", "IT.java"))
+    f = _File(rel=rel, lines=src.splitlines(), toks=toks, in_test=in_test, partial=error is not None)
+    _header(f)
+    _scan(f)
+    f.out.sort(key=lambda r: (r["start_line"], r["start_column"], r["rule_id"]))
+    return f.out, error
+
+
+def run_java_analyzer(root: Path, *, max_file_size: int, max_files: int) -> dict[str, Any]:
+    """Walk ``root`` and analyse every .java file. Same output shape as the Go analyzer."""
+    result = walk_and_analyze(
+        root, suffix=".java", ignored_dirs=IGNORED_DIRS, analyze=analyze_source,
+        max_file_size=max_file_size, max_files=max_files,
+    )  # fmt: skip
+    return {
+        "language": "java",
+        "analyzer": ANALYZER_NAME,
+        "analyzer_version": ANALYZER_VERSION,
+        "analyzer_runtime": "token-level (no JDK needed)",
+        **result,
+    }

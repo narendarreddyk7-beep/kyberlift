@@ -5,10 +5,10 @@ counts below no longer match the scanner.
 
 ## What is measured
 
-Each repository is a small Go module or Python package with `// want: rule-id` (Go) or
-`# want: rule-id` (Python) comments on the lines where a reviewer
+Each repository is a small Go module, Python package or Java source tree with `// want: rule-id`
+(Go, Java) or `# want: rule-id` (Python) comments on the lines where a reviewer
 expects a finding. A finding is a true positive only when its file, line and rule id all match a
-label. `go-import-only` and `py-import-only` notes are informational and left out of the scores
+label. `go-import-only`, `py-import-only` and `java-import-only` notes are informational and left out of the scores
 (9 such notes in the held-out set).
 
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
@@ -42,8 +42,13 @@ optimistic by construction.
 optimistic by construction, like the Go fixtures. **python-held-out** was written after the analyzer
 and scored once; nothing was changed afterwards. One of its cases counts twice against the scanner:
 `padding.PKCS1v15()` passed straight to `sign()` is reported as "RSA PKCS#1 v1.5, purpose unknown"
-where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. That is the
-only false alarm in any set, and it is a real use of RSA reported under a less specific rule.
+where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. It is a
+real use of RSA reported under a less specific rule.
+
+**java** and **java-held-out** follow the same method for the Java analyzer. Its two held-out false
+alarms are both "algorithm not statically resolved" on lines where a human can read the answer
+(`"SHA256" + "withRSA"`, and a ternary between two literals): the scanner says "cannot tell" where a
+reviewer can tell, which is scored as a miss and a false alarm.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.
@@ -58,6 +63,8 @@ independent reviewer; the repositories are small and synthetic.
 | fixtures | 20 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
 | python-held-out | 16 | 16 | 9 | 1 | 7 | 0.90 | 0.56 |
 | python | 16 | 19 | 19 | 0 | 0 | 1.00 | 1.00 |
+| java-held-out | 16 | 18 | 9 | 2 | 9 | 0.82 | 0.50 |
+| java | 16 | 18 | 18 | 0 | 0 | 1.00 | 1.00 |
 
 ### held-out set, by rule
 
@@ -112,6 +119,36 @@ independent reviewer; the repositories are small and synthetic.
 - missed `py-rsa-keygen` in `pyopenssl-keygen/certs.py:6`
 - missed `py-tls-ciphers` in `ssl-cipher-string/server.py:6`
 - missed `py-rsa-keygen` in `star-import/legacy.py:5`
+
+### java-held-out set, by rule
+
+| Rule | TP | FP | FN |
+|---|---|---|---|
+| `java-ec-key` | 1 | 0 | 1 |
+| `java-eddsa` | 0 | 0 | 1 |
+| `java-jca-unresolved` | 2 | 2 | 0 |
+| `java-jwt-sign` | 2 | 0 | 1 |
+| `java-pq` | 1 | 0 | 0 |
+| `java-rsa-encrypt` | 1 | 0 | 1 |
+| `java-rsa-key` | 1 | 0 | 1 |
+| `java-rsa-sign` | 0 | 0 | 1 |
+| `java-tls-context` | 0 | 0 | 2 |
+| `java-tls-named-groups` | 0 | 0 | 1 |
+| `java-xdh` | 1 | 0 | 0 |
+
+### java-held-out set, every miss and every false alarm
+
+- missed `java-rsa-sign` in `algorithm-built-by-concatenation/Concat.java:7`
+- false alarm `java-jca-unresolved` in `algorithm-built-by-concatenation/Concat.java:7`
+- missed `java-ec-key` in `algorithm-chosen-by-a-ternary/Choice.java:7`
+- missed `java-rsa-key` in `algorithm-chosen-by-a-ternary/Choice.java:7`
+- false alarm `java-jca-unresolved` in `algorithm-chosen-by-a-ternary/Choice.java:7`
+- missed `java-tls-context` in `apache-ssl-contexts/Pool.java:8`
+- missed `java-rsa-encrypt` in `bouncy-castle-class-without-a-rule/Raw.java:8`
+- missed `java-eddsa` in `bouncy-castle-class-without-a-rule/Raw.java:12`
+- missed `java-tls-context` in `http-client-default-tls/Fetch.java:8`
+- missed `java-tls-named-groups` in `named-groups-system-property/Boot.java:5`
+- missed `java-jwt-sign` in `static-import-of-a-jwt-constant/Issue.java:9`
 <!-- counts:end -->
 
 ## Duration
@@ -121,8 +158,10 @@ between machines and runs, so `--check` ignores it).
 
 | Set | Total | Median | Slowest |
 |---|---|---|---|
-| held-out | 0.04 s | 3 ms | 5 ms |
-| regression | 0.12 s | 2 ms | 4 ms |
+| held-out | 0.04 s | 3 ms | 4 ms |
+| regression | 0.12 s | 2 ms | 3 ms |
 | fixtures | 0.05 s | 2 ms | 3 ms |
 | python-held-out | 0.04 s | 2 ms | 3 ms |
-| python | 0.04 s | 2 ms | 3 ms |
+| python | 0.05 s | 3 ms | 4 ms |
+| java-held-out | 0.04 s | 3 ms | 4 ms |
+| java | 0.04 s | 2 ms | 2 ms |
