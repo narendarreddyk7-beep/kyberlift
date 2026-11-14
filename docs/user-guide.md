@@ -45,21 +45,31 @@ are handled, so text inside them is never taken for code); this is not a Java pa
 needed. A class name is resolved only when the file imports it, by name or through one wildcard
 import, or writes it fully qualified; a class the file declares itself or imports from elsewhere is
 not resolved. Reported: `getInstance("...")` on `KeyPairGenerator`, `KeyFactory`, `Signature`,
-`Cipher`, `KeyAgreement` and `KEM` when the name is a literal or a `String` constant of the same
-file; `SSLContext`; literal `setNamedGroups` lists; jjwt, Nimbus and auth0 JWT algorithm constants;
-and a small set of Bouncy Castle lightweight classes. When the name of an always-public-key factory
-cannot be read, the finding says so ("algorithm not statically resolved") instead of guessing; for
-`Cipher`, which is mostly symmetric, nothing is reported. Not followed: names built by
-concatenation or a ternary, constants in other classes, static imports, HTTP clients' default TLS,
-`jdk.tls.namedGroups` set as a system property, Kotlin and Scala. No Java recipes: every Java
+`Cipher`, `KeyAgreement` and `KEM` when the name is a literal, a `String` constant of the same
+file, a concatenation of those, or either branch of a conditional (both are reported);
+`SSLContext`, `java.net.http.HttpClient` and Apache `SSLContexts`; literal `setNamedGroups` lists
+and `jdk.tls.namedGroups` set with `System.setProperty`; jjwt, Nimbus and auth0 JWT algorithm
+constants, including through static imports; and a set of Bouncy Castle lightweight classes. When
+the name of an always-public-key factory cannot be read, the finding says so ("algorithm not
+statically resolved") instead of guessing; for `Cipher`, which is mostly symmetric, nothing is
+reported. Not followed: names held in instance fields or in constants of other classes, named-group
+arrays held in constants, OkHttp, `SSLSocketFactory.getDefault()`, Bouncy Castle's JCA-only
+algorithm names, Kotlin and Scala. No Java recipes: every Java
 finding goes to expert review. Build output (`target`, `build`, `out`) is skipped.
 
 **Python is detection only.** `.py` files are parsed with the standard library `ast` module and
 never imported or run. A finding needs a name that resolves, through the file's own imports, to a
 documented symbol of `cryptography`, PyCryptodome, PyJWT, python-jose, PyNaCl, paramiko,
-python-ecdsa, `ssl`, or a post-quantum library (`oqs`, `pqcrypto`). A name the file also binds
-itself is treated as shadowed and not resolved, which also means a `try/except ImportError`
-fallback import is missed. There is no type inference, so methods on key objects are not resolved;
+python-ecdsa, `ssl`, pyOpenSSL key generation, or a post-quantum library (`oqs`, `pqcrypto`).
+Star imports are followed when exactly one of them provides the name, and a `try/except
+ImportError` fallback between `Crypto` and `Cryptodome` counts as one import. A name the file also
+binds itself is treated as shadowed and not resolved, except a name assigned exactly once from
+something the imports resolve (`new_key = ec.generate_private_key`, `client = paramiko.SSHClient()`).
+There is no type inference, so methods on key objects are not resolved, apart from a few whose
+name or arguments settle it (`set_ecdh_curve`, `set_ciphers`, `PKey.generate_key`, a PKCS#1 v1.5
+padding passed to `sign` or `decrypt`, `SSHClient.connect` with a key). Not followed: JWT
+algorithms held in a module constant, the `PyJWT` class API, `paramiko.Transport`, and TLS opened
+by `requests` or other HTTP libraries;
 no tracking across files; and no Python recipes: every Python finding goes to expert review. Files
 are parsed by the Python that runs Kyberlift, so newer syntax shows up as a parse error. Virtual
 environments (`pyvenv.cfg`), `site-packages`, `venv`, `env`, `build`, `dist` and `__pycache__` are

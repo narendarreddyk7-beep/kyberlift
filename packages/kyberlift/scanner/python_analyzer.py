@@ -10,8 +10,8 @@ a name with a cryptography API is not reported.
 There are no migration recipes for Python: every finding goes to expert review.
 
 Known limits, by design: no type inference (a method called on a key object
-is not resolved, apart from one method name that is unique to ``ssl``), no
-tracking across files, no evaluation of non-literal arguments, and files are
+is not resolved, apart from a few method names that are specific enough, or
+whose arguments are), no tracking across files, no evaluation of non-literal arguments, and files are
 parsed with the Python that runs Kyberlift, so syntax newer than that
 interpreter is reported as a parse error rather than guessed at.
 """
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import platform
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from typing import Any
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-python-analyzer"
-ANALYZER_VERSION = "0.1.0"
+ANALYZER_VERSION = "0.2.0"
 
 IGNORED_DIRS = frozenset(
     {"node_modules", "vendor", "third_party", "site-packages", "venv", "env", "__pycache__", "build", "dist"}
@@ -111,6 +112,7 @@ SYMBOLS: dict[str, Rule] = {
     "ecdsa.SigningKey.from_pem": Rule("py-ecdsa-sign", "ECDSA", SIGN, "key-import"),
     "ecdsa.SigningKey.from_string": Rule("py-ecdsa-sign", "ECDSA", SIGN, "key-import"),
     "ecdsa.VerifyingKey.from_pem": Rule("py-ecdsa-sign", "ECDSA", SIGN, "verify"),
+    # pyOpenSSL: PKey().generate_key(TYPE_RSA, n) is matched through its constant argument.
     # ssl (standard library)
     "ssl.create_default_context": Rule(
         "py-tls-context", "TLS key exchange (OpenSSL default groups)", TLS, "context-creation"
@@ -137,6 +139,21 @@ _PYCRYPTODOME: dict[str, Rule] = {
 for _prefix in ("Crypto.", "Cryptodome."):
     for _name, _rule in _PYCRYPTODOME.items():
         SYMBOLS[_prefix + _name] = _rule
+
+# pyOpenSSL key type constants, as the first argument of PKey.generate_key.
+PYOPENSSL_KEY_TYPES = {
+    "OpenSSL.crypto.TYPE_RSA": Rule("py-rsa-keygen", "RSA (pyOpenSSL)", KEYGEN, "key-generation"),
+    "OpenSSL.crypto.TYPE_DSA": Rule("py-dsa-keygen", "DSA (pyOpenSSL)", KEYGEN, "key-generation"),
+}
+# Methods whose name shows what a PKCS#1 v1.5 padding object passed to them is for.
+_PADDING_USE = {
+    "sign": "py-rsa-sign",
+    "verify": "py-rsa-sign",
+    "encrypt": "py-rsa-encrypt",
+    "decrypt": "py-rsa-encrypt",
+}
+# OpenSSL cipher-string words that name a classical key exchange (TLS 1.2 and older).
+_KEX_WORDS = ("ECDHE", "DHE", "EDH", "kRSA", "kECDHE", "kDHE", "ECDH", "RSA")
 
 # Post-quantum libraries: any call into them is reported as informational.
 PQ_PACKAGES = {"oqs": "liboqs (post-quantum)", "pqcrypto": "pqcrypto (post-quantum)"}
@@ -176,6 +193,9 @@ class _File:
     lines: list[str]
     imports: dict[str, str] = field(default_factory=dict)  # local name -> qualified name
     shadowed: set[str] = field(default_factory=set)
+    star_modules: list[str] = field(default_factory=list)  # from M import *
+    instances: dict[str, str] = field(default_factory=dict)  # name assigned once from Q(...) -> Q
+    padding_use: dict[int, str] = field(default_factory=dict)  # id(PKCS1v15() call) -> rule
     top_levels: dict[str, int] = field(default_factory=dict)  # watched top-level package -> import line
     hit: set[str] = field(default_factory=set)
     out: list[dict[str, Any]] = field(default_factory=list)
@@ -220,14 +240,27 @@ class _File:
         )
 
 
+def _equivalent(a: str, b: str) -> bool:
+    """PyCryptodome installs as Crypto or Cryptodome with the same API; a try/except fallback
+    between the two names one module, not two."""
+
+    def norm(x: str) -> str:
+        return "Crypto." + x[len("Cryptodome.") :] if x.startswith("Cryptodome.") else x
+
+    return norm(a) == norm(b)
+
+
 def _collect_bindings(tree: ast.AST, f: _File) -> None:
-    """Import table, and every name the file binds some other way (those are never resolved)."""
+    """Import table, and every name the file binds some other way (those are never resolved),
+    except a name bound exactly once in the whole file, to something the imports resolve:
+    ``new_key = ec.generate_private_key`` is an alias, ``client = paramiko.SSHClient()`` an instance."""
 
     def bind(local: str, target: str) -> None:
-        if f.imports.get(local, target) != target:
+        if local in f.imports and not _equivalent(f.imports[local], target):
             f.shadowed.add(local)  # imported twice from different places: ambiguous
-        f.imports[local] = target
+        f.imports.setdefault(local, target)
 
+    stores: dict[str, int] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
@@ -243,16 +276,47 @@ def _collect_bindings(tree: ast.AST, f: _File) -> None:
             if top in WATCHED:
                 f.top_levels.setdefault(top, node.lineno)
             for a in node.names:
-                if a.name != "*":
+                if a.name == "*":
+                    f.star_modules.append(node.module)
+                else:
                     bind(a.asname or a.name, f"{node.module}.{a.name}")
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
-            f.shadowed.add(node.id)
+            stores[node.id] = stores.get(node.id, 0) + 1
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             f.shadowed.add(node.name)
         elif isinstance(node, ast.arg):
             f.shadowed.add(node.arg)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             f.shadowed.add(node.name)
+
+    # Simple assignments: alias = resolvable chain, or instance = Resolvable(...).
+    simple: dict[str, ast.expr] = {}
+    if isinstance(tree, ast.Module):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                simple.setdefault(node.targets[0].id, node.value)
+    for name, count in stores.items():
+        value = simple.get(name)
+        if count != 1 or value is None or name in f.imports or name in f.shadowed:
+            f.shadowed.add(name)
+            continue
+        f.shadowed.add(name)  # resolved below, if at all, under its own rules
+        if isinstance(value, ast.Name | ast.Attribute):
+            target = _qualified(value, f)
+            if target is not None and target in SYMBOLS:
+                f.shadowed.discard(name)
+                f.imports[name] = target
+        elif isinstance(value, ast.Call):
+            target = _qualified(value.func, f)
+            if target is not None:
+                f.instances[name] = target
+
+    # PKCS#1 v1.5 padding passed straight to sign/verify/encrypt/decrypt says what it is for.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _PADDING_USE:
+            for arg in [*node.args, *(k.value for k in node.keywords)]:
+                if isinstance(arg, ast.Call):
+                    f.padding_use[id(arg)] = _PADDING_USE[node.func.attr]
 
 
 def _qualified(node: ast.AST, f: _File) -> str | None:
@@ -265,7 +329,10 @@ def _qualified(node: ast.AST, f: _File) -> str | None:
         return None
     base = f.imports.get(node.id)
     if base is None:
-        return None
+        # from M import *: only for a listed symbol, and only if exactly one such import provides it.
+        tail = ".".join([node.id, *reversed(parts)])
+        found = [f"{m}.{tail}" for m in f.star_modules if f"{m}.{tail}" in SYMBOLS]
+        return found[0] if len(found) == 1 else None
     return ".".join([base, *reversed(parts)])
 
 
@@ -286,18 +353,8 @@ def _literal_strings(node: ast.AST | None) -> list[str] | None:
 def _visit_call(call: ast.Call, f: _File, handled: set[int]) -> None:
     name = _qualified(call.func, f)
     if name is None:
-        # One method name is specific enough to match without knowing the receiver's type.
-        if isinstance(call.func, ast.Attribute) and call.func.attr == "set_ecdh_curve" and "ssl" in f.top_levels:
-            curves = _literal_strings(call.args[0]) if call.args else None
-            if curves and len(curves) == 1:
-                hybrid = any(m in curves[0] for m in HYBRID_GROUP_MARKERS)
-                f.emit(
-                    call,
-                    Rule("py-tls-ecdh-curve", f"TLS key exchange curve: {curves[0]}", TLS, "key-exchange-group-selection"),
-                    "ssl.SSLContext.set_ecdh_curve", "HEURISTIC_METHOD_CALL", "AST_METHOD_CALL", "MEDIUM",
-                    ["The receiver is not resolved; set_ecdh_curve is matched by name in a file that imports ssl."],
-                    {"curve": curves[0], "hybrid_listed": hybrid},
-                )  # fmt: skip
+        if isinstance(call.func, ast.Attribute):
+            _visit_method(call, call.func, f)
         return
     handled.add(id(call.func))
     if name in JWT_FUNCTIONS:
@@ -318,12 +375,68 @@ def _visit_call(call: ast.Call, f: _File, handled: set[int]) -> None:
             curve = _qualified(call.args[0].func if isinstance(call.args[0], ast.Call) else call.args[0], f)
             if curve:
                 attrs["curve"] = curve.rsplit(".", 1)[-1]
+        if rule.rule_id == "py-rsa-pkcs1v15" and id(call) in f.padding_use:
+            purpose = f.padding_use[id(call)]
+            rule = Rule(purpose, "RSA-PKCS1v15", SIGN if purpose == "py-rsa-sign" else ENC, rule.operation)
         f.emit(call, rule, name, "CONFIRMED_CALL", "AST_CALL", "HIGH", None, attrs)
         return
     top = name.split(".", 1)[0]
     if top in PQ_PACKAGES:
         f.emit(call, Rule("py-pq-library", PQ_PACKAGES[top], UNKNOWN, name.rsplit(".", 1)[-1]), name,
                "CONFIRMED_CALL", "AST_CALL", "HIGH")  # fmt: skip
+
+
+def _visit_method(call: ast.Call, func: ast.Attribute, f: _File) -> None:
+    """Calls on a receiver whose type is not known. Each case below is matched by something
+    other than the method name alone: a resolved argument, a resolved receiver, or a name
+    specific to one library in a file that imports it."""
+    method = func.attr
+    receiver = func.value.id if isinstance(func.value, ast.Name) else None
+    unresolved = "The receiver is not resolved; {} is matched by name in a file that imports {}."
+    if method == "set_ecdh_curve" and "ssl" in f.top_levels:
+        curves = _literal_strings(call.args[0]) if call.args else None
+        if curves and len(curves) == 1:
+            hybrid = any(m in curves[0] for m in HYBRID_GROUP_MARKERS)
+            f.emit(
+                call,
+                Rule("py-tls-ecdh-curve", f"TLS key exchange curve: {curves[0]}", TLS, "key-exchange-group-selection"),
+                "ssl.SSLContext.set_ecdh_curve", "HEURISTIC_METHOD_CALL", "AST_METHOD_CALL", "MEDIUM",
+                [unresolved.format("set_ecdh_curve", "ssl")], {"curve": curves[0], "hybrid_listed": hybrid},
+            )  # fmt: skip
+    elif method == "set_ciphers" and "ssl" in f.top_levels:
+        spec = _literal_strings(call.args[0]) if call.args else None
+        if spec and len(spec) == 1:
+            # Entries are separated by ":", "," or spaces; "!x" and "-x" remove x; words inside an
+            # entry are joined by "+" (and, in suite names, "-").
+            entries = [e for e in re.split(r"[:,\s]+", spec[0]) if e and e[0] not in "!-"]
+            words = {w for e in entries for w in re.split(r"[+\-]", e.lstrip("+"))}
+            named = sorted(words & set(_KEX_WORDS))
+            f.emit(
+                call, Rule("py-tls-ciphers", f"TLS 1.2 cipher string: {spec[0]}", TLS, "cipher-suite-selection"),
+                "ssl.SSLContext.set_ciphers", "HEURISTIC_METHOD_CALL", "AST_METHOD_CALL", "MEDIUM",
+                [unresolved.format("set_ciphers", "ssl"),
+                 "A cipher string affects TLS 1.2 and older only; TLS 1.3 key exchange is not set here."],
+                {"cipher_string": spec[0], "classical_kex_named": named},
+            )  # fmt: skip
+    elif method == "generate_key" and call.args:
+        key_type = _qualified(call.args[0], f)
+        rule = PYOPENSSL_KEY_TYPES.get(key_type or "")
+        if rule is not None:
+            attrs: dict[str, Any] = {}
+            if len(call.args) > 1 and isinstance(call.args[1], ast.Constant) and isinstance(call.args[1].value, int):
+                attrs["key_size"] = call.args[1].value
+            f.emit(call, rule, "OpenSSL.crypto.PKey.generate_key", "CONFIRMED_CALL", "AST_METHOD_CALL", "HIGH",
+                   [f"The key type is the pyOpenSSL constant {key_type}."], attrs)  # fmt: skip
+    elif method == "connect" and receiver and f.instances.get(receiver) == "paramiko.SSHClient":
+        keyed = [k.arg for k in call.keywords if k.arg in {"key_filename", "pkey"}]
+        if keyed:
+            f.emit(
+                call,
+                Rule("py-ssh-publickey-auth", "SSH public-key authentication (algorithm set by the key)", SIGN,
+                     "authenticate"),
+                "paramiko.SSHClient.connect", "CONFIRMED_CALL", "AST_METHOD_CALL", "HIGH",
+                [f"{receiver} is assigned once in this file from paramiko.SSHClient()."], {"key_argument": keyed[0]},
+            )  # fmt: skip
 
 
 def _visit_jwt(call: ast.Call, name: str, f: _File) -> None:
@@ -365,7 +478,8 @@ def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None
     except RecursionError:
         return [], "not analysed: nesting too deep"
     for top, line in sorted(f.top_levels.items(), key=lambda kv: kv[1]):
-        if top in f.hit:
+        same = {"Crypto", "Cryptodome"} if top in {"Crypto", "Cryptodome"} else {top}  # one library, two names
+        if same & f.hit:
             continue
         f.out.append(
             {

@@ -198,3 +198,77 @@ def test_python_findings_go_to_expert_review_never_to_a_recipe(tmp_path):
     )
     plan = build_plan(scan_path(tmp_path))
     assert plan.items == [] and len(plan.expert_review) == 2
+
+
+# ---- second round ----
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        (ASYM + "ec\nnew_key = ec.generate_private_key\nk = new_key(ec.SECP256R1())\n", ["py-ec-keygen"]),
+        ("from Crypto.PublicKey.RSA import *\nk = generate(2048)\n", ["py-rsa-keygen"]),
+        (
+            "try:\n    from Cryptodome.PublicKey import RSA\nexcept ImportError:\n    from Crypto.PublicKey import RSA\n"
+            "k = RSA.generate(2048)\n",
+            ["py-rsa-keygen"],
+        ),
+        (
+            "from cryptography.hazmat.primitives.asymmetric import padding\n"
+            "def f(k, d, h):\n    return k.sign(d, padding.PKCS1v15(), h)\n",
+            ["py-rsa-sign"],
+        ),
+        (
+            "from cryptography.hazmat.primitives.asymmetric import padding\n"
+            "def f(k, d):\n    return k.decrypt(d, padding.PKCS1v15())\n",
+            ["py-rsa-encrypt"],
+        ),
+        ("from OpenSSL import crypto\nk = crypto.PKey()\nk.generate_key(crypto.TYPE_RSA, 2048)\n", ["py-rsa-keygen"]),
+        ("import ssl\nctx = make()\nctx.set_ciphers('ECDHE-RSA-AES128-GCM-SHA256')\n", ["py-tls-ciphers"]),
+        (
+            "import paramiko\nclient = paramiko.SSHClient()\nclient.connect('h', key_filename='/k')\n",
+            ["py-ssh-publickey-auth"],
+        ),
+    ],
+)
+def test_second_round_patterns_are_found(src, want):
+    assert rules(src) == want
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        # An alias assigned twice is not an alias.
+        ASYM + "ec\nnew_key = ec.generate_private_key\nnew_key = make\nk = new_key()\n",
+        # An alias of something that is not a listed symbol.
+        "import os\nrun = os.system\nrun('x')\n",
+        # Two star imports that both provide the name: ambiguous.
+        "from Crypto.PublicKey.RSA import *\nfrom Cryptodome.PublicKey.RSA import *\nk = generate(2048)\n",
+        # A star import of a module with no listed symbol of that name.
+        "from mylib import *\nk = generate(2048)\n",
+        # The PKCS#1 v1.5 padding is still ambiguous when it is not passed straight to a call that says.
+        # (reported under its own, less specific rule: see the next test)
+        # generate_key on something else.
+        "class K:\n    def generate_key(self, t, n): pass\nK().generate_key(1, 2048)\n",
+        # set_ciphers in a file that does not import ssl.
+        "class C:\n    def set_ciphers(self, s): pass\nC().set_ciphers('ECDHE-RSA-AES128-GCM-SHA256')\n",
+        # connect without a key argument, or on an object that is not an SSHClient.
+        "import paramiko\nclient = paramiko.SSHClient()\nclient.connect('h', password='p')\n",
+        "import paramiko\nimport socket\ns = socket.socket()\ns.connect(('h', 22), key_filename='/k')\n",
+        # An SSHClient assigned twice.
+        "import paramiko\nc = paramiko.SSHClient()\nc = other()\nc.connect('h', key_filename='/k')\n",
+    ],
+)
+def test_second_round_lookalikes_stay_unreported(src):
+    assert [r for r in rules(src) if r != "py-import-only"] == []
+
+
+def test_padding_not_passed_to_a_telling_call_keeps_its_less_specific_rule():
+    src = "from cryptography.hazmat.primitives.asymmetric import padding\np = padding.PKCS1v15()\n"
+    assert rules(src) == ["py-rsa-pkcs1v15"]
+
+
+def test_cipher_string_records_which_key_exchanges_it_names():
+    (f,) = analyze_source("x.py", "import ssl\nc = make()\nc.set_ciphers('ECDHE+AESGCM:!kRSA:DHE-RSA-AES256-SHA')\n")[0]
+    assert f["attributes"]["classical_kex_named"] == ["DHE", "ECDHE", "RSA"]
+    assert "TLS 1.3" in f["assumptions"][1] and f["confidence"] == "MEDIUM"

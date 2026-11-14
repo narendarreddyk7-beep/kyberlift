@@ -218,3 +218,64 @@ def test_a_repository_with_three_languages_gets_all_three(tmp_path):
     )
     plan = build_plan(result)
     assert len(plan.expert_review) >= 3  # Python and Java findings are never given a recipe
+
+
+# ---- second round ----
+
+
+def test_algorithm_names_built_from_literals_and_constants():
+    imp = "import java.security.*;"
+    assert rules(cls(imp, 'Signature.getInstance("SHA256" + "withRSA");')) == ["java-rsa-sign"]
+    const = (
+        "package p;\n"
+        + imp
+        + '\nclass A { static final String H = "SHA384"; Object f() throws Exception { return Signature.getInstance(H + "withECDSA"); } }'
+    )
+    (f,) = analyze_source("A.java", const)[0]
+    assert f["rule_id"] == "java-ecdsa-sign" and f["attributes"]["jca_algorithm"] == "SHA384withECDSA"
+    assert "joined" in f["assumptions"][0]
+    # Anything not settled by the source stays unresolved.
+    assert rules(cls(imp, 'Signature.getInstance("SHA256" + dyn);')) == ["java-jca-unresolved"]
+    assert rules(cls(imp, 'Signature.getInstance("SHA256" + "with" + suffix());')) == ["java-jca-unresolved"]
+
+
+def test_both_branches_of_a_conditional_are_reported():
+    imp = "import java.security.KeyPairGenerator;"
+    found = analyze_source("A.java", cls(imp, 'KeyPairGenerator.getInstance(dyn.isEmpty() ? "RSA" : "EC");'))[0]
+    assert sorted(f["rule_id"] for f in found) == ["java-ec-key", "java-rsa-key"]
+    assert all("both are reported" in f["assumptions"][0] for f in found)
+    assert rules(cls(imp, 'KeyPairGenerator.getInstance(x ? "RSA" : dyn);')) == ["java-jca-unresolved"]
+    assert rules(cls(imp, 'KeyPairGenerator.getInstance(a ? (b ? "RSA" : "EC") : "DSA");')) == ["java-jca-unresolved"]
+
+
+def test_static_imports_of_jwt_constants():
+    assert rules(cls("import static io.jsonwebtoken.SignatureAlgorithm.RS256;", "use(RS256);")) == ["java-jwt-sign"]
+    assert rules(cls("import static com.nimbusds.jose.JWSAlgorithm.*;", "use(ES384, HS256);")) == ["java-jwt-sign"]
+    # A static import of something else, or a bare name with no static import.
+    assert rules(cls("import static com.acme.Algs.RS256;", "use(RS256);")) == []
+    assert rules(cls("", "use(RS256);")) == []
+
+
+def test_jdk_named_groups_set_as_a_system_property():
+    (f,) = analyze_source("A.java", cls("", 'System.setProperty("jdk.tls.namedGroups", "X25519MLKEM768,x25519");'))[0]
+    assert f["rule_id"] == "java-tls-named-groups" and f["confidence"] == "HIGH"
+    assert f["attributes"]["named_groups"] == ["X25519MLKEM768", "x25519"] and f["attributes"]["hybrid_listed"] is True
+    assert rules(cls("", 'System.setProperty("jdk.tls.client.protocols", "TLSv1.3");')) == []
+    assert rules(cls("", 'System.setProperty("jdk.tls.namedGroups", groups);')) == []
+    own = "package p;\nclass System { static void setProperty(String a, String b) {} }\n"
+    assert rules(own + 'class B { void f() { System.setProperty("jdk.tls.namedGroups", "x25519"); } }\n') == []
+
+
+def test_more_tls_entry_points():
+    (h,) = analyze_source("A.java", cls("import java.net.http.HttpClient;", "HttpClient.newHttpClient();"))[0]
+    assert h["rule_id"] == "java-tls-context" and h["confidence"] == "MEDIUM" and "https://" in h["assumptions"][0]
+    assert rules(cls("import org.apache.hc.core5.ssl.SSLContexts;", "SSLContexts.custom().build();")) == [
+        "java-tls-context"
+    ]
+    # Naming HttpClient as a type is not a TLS context, and leaves no note behind.
+    assert rules(cls("import java.net.http.HttpClient;", "HttpClient c = null;")) == []
+
+
+def test_more_bouncy_castle_classes():
+    bc = "import org.bouncycastle.crypto.engines.RSAEngine;\nimport org.bouncycastle.crypto.signers.Ed448Signer;"
+    assert rules(cls(bc, "new RSAEngine(); new Ed448Signer(new byte[0]);")) == ["java-rsa-encrypt", "java-eddsa"]

@@ -456,6 +456,24 @@ _STATIC["py-pq-library"] = Classification(
     "Confirm the algorithm is a standardised one (ML-KEM, ML-DSA, SLH-DSA) and review the protocol design.",
     MigrationStatus.NOT_APPLICABLE,
 )  # fmt: skip
+_STATIC["py-tls-ciphers"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    "An OpenSSL cipher string selects TLS 1.2 and older cipher suites, whose key exchange is classical "
+    "(ECDHE, DHE or RSA key transport); TLS 1.2 has no post-quantum key exchange. It does not affect TLS 1.3, "
+    "where Python's ssl uses OpenSSL's groups, so the exposure depends on which versions the peers negotiate.",
+    "A TLS context restricts the TLS 1.2 cipher suites with an OpenSSL cipher string.",
+    "Check whether TLS 1.2 is still needed for your peers. Hybrid post-quantum key exchange exists only in "
+    "TLS 1.3, so the remedy is allowing and preferring TLS 1.3 (minimum_version), not another cipher string."
+    + _PY_REVIEW,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-ssh-publickey-auth"] = Classification(
+    QV, RiskLevel.MEDIUM,
+    _STATIC["py-ssh-key"].risk_rationale,
+    "An SSH connection is made with public-key authentication (paramiko).",
+    _STATIC["py-ssh-key"].recommended_next_step,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
 _STATIC["py-import-only"] = _STATIC["go-import-only"]
 
 

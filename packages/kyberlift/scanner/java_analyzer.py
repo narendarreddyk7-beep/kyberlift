@@ -11,7 +11,8 @@ A class name is resolved only when the file imports it (by name, or through a
 wildcard import of exactly one package that has it) or writes it fully
 qualified. A name the file declares itself, or imports from somewhere else, is
 never resolved. An algorithm given as a ``String`` constant of the same file is
-followed; anything else is reported as "not statically resolved" for the
+followed, as are concatenations of literals and constants and the two branches
+of a conditional expression; anything else is reported as "not statically resolved" for the
 factories that are always public-key (KeyPairGenerator, Signature, KeyAgreement,
 KEM) and not reported at all for ``Cipher``, which is mostly symmetric.
 
@@ -28,7 +29,7 @@ from typing import Any
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-java-analyzer"
-ANALYZER_VERSION = "0.1.0"
+ANALYZER_VERSION = "0.2.0"
 IGNORED_DIRS = frozenset({"node_modules", "vendor", "third_party", "target", "build", "out", "generated"})
 MAX_SNIPPET_LINES = 12
 
@@ -67,6 +68,12 @@ ALWAYS_PUBLIC_KEY = {
     "javax.crypto.KEM",
 }
 SSL_CONTEXT = "javax.net.ssl.SSLContext"
+# Other entry points that create a TLS context with the JDK's default named groups.
+TLS_ENTRY_POINTS = {
+    "org.apache.http.ssl.SSLContexts": {"createDefault", "createSystemDefault", "custom"},
+    "org.apache.hc.core5.ssl.SSLContexts": {"createDefault", "createSystemDefault", "custom"},
+    "java.net.http.HttpClient": {"newHttpClient", "newBuilder"},
+}
 
 _BC = "org.bouncycastle.crypto."
 BOUNCY_CASTLE: dict[str, Rule] = {
@@ -83,6 +90,21 @@ BOUNCY_CASTLE: dict[str, Rule] = {
     _BC + "agreement.X25519Agreement": Rule("java-key-agreement", "X25519", KEX, "key-agreement"),
     _BC + "agreement.ECDHBasicAgreement": Rule("java-key-agreement", "ECDH", KEX, "key-agreement"),
     _BC + "encodings.OAEPEncoding": Rule("java-rsa-encrypt", "RSA-OAEP", ENC, "encrypt-or-decrypt"),
+    _BC + "encodings.PKCS1Encoding": Rule("java-rsa-encrypt", "RSA-PKCS1v15", ENC, "encrypt-or-decrypt"),
+    _BC + "engines.RSAEngine": Rule("java-rsa-encrypt", "RSA (raw engine)", ENC, "encrypt-or-decrypt"),
+    _BC + "engines.RSABlindedEngine": Rule("java-rsa-encrypt", "RSA (raw engine)", ENC, "encrypt-or-decrypt"),
+    _BC + "generators.DSAKeyPairGenerator": Rule("java-dsa-key", "DSA", KEYS, "key-generation"),
+    _BC + "generators.DHKeyPairGenerator": Rule("java-dh", "Diffie-Hellman", KEX, "key-generation"),
+    _BC + "generators.X448KeyPairGenerator": Rule("java-xdh", "X448", KEX, "key-generation"),
+    _BC + "generators.Ed448KeyPairGenerator": Rule("java-eddsa", "Ed448", SIGN, "key-generation"),
+    _BC + "signers.Ed448Signer": Rule("java-eddsa", "Ed448", SIGN, "sign-or-verify"),
+    _BC + "signers.Ed25519ctxSigner": Rule("java-eddsa", "Ed25519", SIGN, "sign-or-verify"),
+    _BC + "signers.Ed25519phSigner": Rule("java-eddsa", "Ed25519", SIGN, "sign-or-verify"),
+    _BC + "signers.DSASigner": Rule("java-dsa-sign", "DSA", SIGN, "sign-or-verify"),
+    _BC + "signers.ECNRSigner": Rule("java-ecdsa-sign", "EC Nyberg-Rueppel", SIGN, "sign-or-verify"),
+    _BC + "agreement.X448Agreement": Rule("java-key-agreement", "X448", KEX, "key-agreement"),
+    _BC + "agreement.ECDHCBasicAgreement": Rule("java-key-agreement", "ECDH", KEX, "key-agreement"),
+    _BC + "agreement.DHBasicAgreement": Rule("java-key-agreement", "Diffie-Hellman", KEX, "key-agreement"),
 }
 
 # JWT libraries: the constant (or factory method) names the algorithm.
@@ -100,7 +122,9 @@ AUTH0_NAMES = {
     **dict.fromkeys(("ECDSA256", "ECDSA256K", "ECDSA384", "ECDSA512"), "ECDSA"),
 }
 
-KNOWN = {*FACTORIES, SSL_CONTEXT, *BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
+KNOWN = {*FACTORIES, SSL_CONTEXT, *TLS_ENTRY_POINTS, *BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
+# Classes whose import, with no finding, is worth an informational note.
+NOTEWORTHY = {*BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
 _BY_SIMPLE: dict[str, list[str]] = {}
 for _fqn in sorted(KNOWN):
     _BY_SIMPLE.setdefault(_fqn.rsplit(".", 1)[1], []).append(_fqn)
@@ -250,6 +274,8 @@ class _File:
     imports: dict[str, str] = field(default_factory=dict)  # simple name -> fully qualified name
     import_lines: dict[str, int] = field(default_factory=dict)
     wildcards: set[str] = field(default_factory=set)
+    static_members: dict[str, str] = field(default_factory=dict)  # member -> class, from import static C.m
+    static_wildcards: set[str] = field(default_factory=set)  # import static C.*
     declared: set[str] = field(default_factory=set)
     constants: dict[str, str] = field(default_factory=dict)
     hit: set[str] = field(default_factory=set)
@@ -308,8 +334,14 @@ def _header(f: _File) -> None:
                 if t[j].kind == "id" or _is(t[j], "p", "*"):
                     parts.append(t[j].text)
                 j += 1
-            if static or not parts:
-                continue  # static imports bring in members, which are not followed
+            if not parts:
+                continue
+            if static:
+                if parts[-1] == "*":
+                    f.static_wildcards.add(".".join(parts[:-1]))
+                else:
+                    f.static_members[parts[-1]] = ".".join(parts[:-1])
+                continue
             if parts[-1] == "*":
                 f.wildcards.add(".".join(parts[:-1]))
             else:
@@ -357,18 +389,84 @@ def _closing(t: list[Tok], open_index: int) -> int:
     return len(t) - 1
 
 
-def _first_argument(f: _File, open_index: int) -> tuple[str | None, str]:
-    """The literal value of the first argument of a call, following a String constant of this file.
-    Returns (value, how): how is "literal", "constant" or "unresolved"."""
-    t = f.toks
-    a = t[open_index + 1] if open_index + 1 < len(t) else None
-    after = t[open_index + 2] if open_index + 2 < len(t) else None
-    simple = _is(after, "p", ",") or _is(after, "p", ")")
-    if _is(a, "str") and simple:
-        return a.text, "literal"  # type: ignore[union-attr]
-    if _is(a, "id") and simple and a.text in f.constants:  # type: ignore[union-attr]
-        return f.constants[a.text], "constant"  # type: ignore[union-attr]
-    return None, "unresolved"
+def _arguments(t: list[Tok], open_index: int) -> list[list[Tok]]:
+    """The tokens of each top-level argument of the call whose "(" is at open_index."""
+    args: list[list[Tok]] = [[]]
+    depth = 0
+    for j in range(open_index + 1, len(t)):
+        tok = t[j]
+        if tok.kind == "p" and tok.text in "([{":
+            depth += 1
+        elif tok.kind == "p" and tok.text in ")]}":
+            if depth == 0:
+                return args if any(args) else []
+            depth -= 1
+        elif depth == 0 and _is(tok, "p", ","):
+            args.append([])
+            continue
+        args[-1].append(tok)
+    return args
+
+
+def _concat(f: _File, toks: list[Tok]) -> tuple[str | None, bool]:
+    """ "A" + CONST + "B": the joined value, and whether a constant was involved. None if anything else."""
+    if not toks or len(toks) % 2 == 0:
+        return None, False
+    out, used_const = [], False
+    for k, tok in enumerate(toks):
+        if k % 2:
+            if not _is(tok, "p", "+"):
+                return None, False
+        elif tok.kind == "str":
+            out.append(tok.text)
+        elif tok.kind == "id" and tok.text in f.constants:
+            out.append(f.constants[tok.text])
+            used_const = True
+        else:
+            return None, False
+    return "".join(out), used_const
+
+
+def _argument_values(f: _File, toks: list[Tok]) -> tuple[list[str] | None, str]:
+    """Every value a String argument can have, when the source settles it. Returns (values, how):
+    how is "literal", "constant", "concatenation", "conditional" or "unresolved"."""
+    depth, question = 0, -1
+    for k, tok in enumerate(toks):
+        if tok.kind == "p" and tok.text in "([{":
+            depth += 1
+        elif tok.kind == "p" and tok.text in ")]}":
+            depth -= 1
+        elif depth == 0 and _is(tok, "p", "?"):
+            question = k
+            break
+    if question != -1:
+        nested, colon = 0, -1
+        for k in range(question + 1, len(toks)):
+            if _is(toks[k], "p", "?"):
+                nested += 1
+            elif _is(toks[k], "p", ":"):
+                if nested == 0:
+                    colon = k
+                    break
+                nested -= 1
+        if colon == -1:
+            return None, "unresolved"
+        a, _ = _concat(f, toks[question + 1 : colon])
+        b, _ = _concat(f, toks[colon + 1 :])
+        if a is None or b is None:
+            return None, "unresolved"
+        return sorted({a, b}), "conditional"
+    value, used_const = _concat(f, toks)
+    if value is None:
+        return None, "unresolved"
+    if len(toks) > 1:
+        return [value], "concatenation"
+    return [value], "constant" if used_const else "literal"
+
+
+def _first_argument(f: _File, open_index: int) -> tuple[list[str] | None, str]:
+    args = _arguments(f.toks, open_index)
+    return _argument_values(f, args[0]) if args else (None, "unresolved")
 
 
 def _scan(f: _File) -> None:
@@ -401,14 +499,24 @@ def _scan(f: _File) -> None:
                 break
         if cls is None:
             cls, rest = f.resolve(names[0]), parts[1:]
+        if cls is None and names[0] not in f.declared:
+            # import static io.jsonwebtoken.SignatureAlgorithm.RS256 (or .*): the bare member name.
+            owner = f.static_members.get(names[0])
+            if owner is None:
+                owners = [c for c in f.static_wildcards if c in JWT_CONSTANT_CLASSES and names[0] in JWT_NAMES]
+                owner = owners[0] if len(owners) == 1 else None
+            if owner in KNOWN:
+                cls, rest = owner, parts[:1]
         if cls is not None:
             _use(f, cls, parts[0], rest, end, _is(prev, "id", "new"))
         elif names[-1] == "setNamedGroups" and len(names) > 1 and _is(t[end] if end < len(t) else None, "p", "("):
             _named_groups(f, end - 1)  # params.setNamedGroups(new String[] {"x25519"})
+        elif names == ["System", "setProperty"] and "System" not in f.declared and "System" not in f.imports:
+            _system_property(f, parts[0], end)
         i = end
     for fqn, line in sorted(f.import_lines.items(), key=lambda kv: kv[1]):
         label = next((v for k, v in WATCHED_PREFIXES.items() if fqn.startswith(k)), None)
-        if fqn in KNOWN and fqn not in FACTORIES and fqn != SSL_CONTEXT:
+        if fqn in NOTEWORTHY:
             label = label or fqn
         if label is None or any(h.startswith(fqn) for h in f.hit):
             continue
@@ -432,26 +540,39 @@ def _use(f: _File, cls: str, first: Tok, rest: list[Tok], end: int, after_new: b
     last = t[_closing(t, end)] if call else (rest[-1] if rest else first)
     member = [r.text for r in rest]
     if cls in FACTORIES and member == ["getInstance"] and call:
-        value, how = _first_argument(f, end)
+        values, how = _first_argument(f, end)
         symbol = cls + ".getInstance"
-        if value is None:
+        if values is None:
             if cls in ALWAYS_PUBLIC_KEY:
                 f.emit(first, last, Rule("java-jca-unresolved", f"{cls.rsplit('.', 1)[1]} (algorithm not statically resolved)",
                                          UNKNOWN, FACTORIES[cls]), symbol, "CONFIRMED_CALL", "TOKEN_CALL", "LOW",
                        ["The algorithm name is not a string literal or a String constant of this file."])  # fmt: skip
             return
-        rule = classify_algorithm(cls, value)
-        if rule is not None:
-            notes = (
-                ["The algorithm name comes from a String constant declared in this file."] if how == "constant" else []
-            )
-            f.emit(first, last, rule, symbol, "CONFIRMED_CALL", "TOKEN_CALL", "HIGH", notes, {"jca_algorithm": value})
+        notes = {
+            "constant": ["The algorithm name comes from a String constant declared in this file."],
+            "concatenation": ["The algorithm name is joined from literals or constants of this file."],
+            "conditional": ["The algorithm name is one of the two branches of a conditional; both are reported."],
+        }.get(how, [])
+        for value in values:
+            rule = classify_algorithm(cls, value)
+            if rule is not None:
+                f.emit(
+                    first, last, rule, symbol, "CONFIRMED_CALL", "TOKEN_CALL", "HIGH", notes, {"jca_algorithm": value}
+                )
         return
     if cls == SSL_CONTEXT and call and member in (["getInstance"], ["getDefault"]):
-        value, _ = _first_argument(f, end) if member == ["getInstance"] else (None, "")
+        protocols, _ = _first_argument(f, end) if member == ["getInstance"] else (None, "")
+        protocol = protocols[0] if protocols and len(protocols) == 1 else None
         f.emit(first, last, Rule("java-tls-context", "TLS key exchange (JDK default named groups)", TLS, "context-creation"),
                f"{cls}.{member[0]}", "CONFIRMED_CALL", "TOKEN_CALL", "HIGH", None,
-               {"protocol": value} if value else {})  # fmt: skip
+               {"protocol": protocol} if protocol else {})  # fmt: skip
+        return
+    if cls in TLS_ENTRY_POINTS and call and len(member) == 1 and member[0] in TLS_ENTRY_POINTS[cls]:
+        http = cls == "java.net.http.HttpClient"
+        f.emit(first, last, Rule("java-tls-context", "TLS key exchange (JDK default named groups)", TLS, "context-creation"),
+               f"{cls}.{member[0]}", "CONFIRMED_CALL", "TOKEN_CALL", "MEDIUM" if http else "HIGH",
+               ["An HTTP client uses TLS only for https:// addresses; the addresses are not checked."] if http else
+               ["The context is built with the JDK's default TLS settings unless they are changed later."])  # fmt: skip
         return
     if cls in BOUNCY_CASTLE and after_new and not member and call:
         f.emit(first, last, BOUNCY_CASTLE[cls], cls, "CONFIRMED_CALL", "TOKEN_NEW", "HIGH")
@@ -468,6 +589,30 @@ def _use(f: _File, cls: str, first: Tok, rest: list[Tok], end: int, after_new: b
                cls + "." + ".".join(member), "API_REFERENCE", "TOKEN_SELECTOR", "HIGH",
                ["The constant names the algorithm; the signing happens inside the library."],
                {"jwt_algorithm": member[-1]})  # fmt: skip
+
+
+def _system_property(f: _File, first: Tok, open_index: int) -> None:
+    """System.setProperty("jdk.tls.namedGroups", "...") sets the JDK-wide TLS named groups."""
+    t = f.toks
+    if not _is(t[open_index] if open_index < len(t) else None, "p", "("):
+        return
+    args = _arguments(t, open_index)
+    if len(args) != 2:
+        return
+    key, _ = _argument_values(f, args[0])
+    value, _ = _argument_values(f, args[1])
+    if key != ["jdk.tls.namedGroups"] or not value or len(value) != 1:
+        return
+    names = [n.strip() for n in value[0].split(",") if n.strip()]
+    if not names:
+        return
+    hybrid = any(m in n.lower() for n in names for m in HYBRID_GROUP_MARKERS)
+    classical = any(not any(m in n.lower() for m in HYBRID_GROUP_MARKERS) for n in names)
+    f.emit(first, t[_closing(t, open_index)],
+           Rule("java-tls-named-groups", "TLS named groups: " + ", ".join(names), TLS, "key-exchange-group-selection"),
+           "java.lang.System.setProperty(jdk.tls.namedGroups)", "CONFIGURATION", "TOKEN_CALL", "HIGH",
+           ["Set as a system property, this applies to every TLS connection the JVM makes after it is set."],
+           {"named_groups": names, "hybrid_listed": hybrid, "classical_listed": classical, "set_via": "system property"})  # fmt: skip
 
 
 def _named_groups(f: _File, i: int) -> None:

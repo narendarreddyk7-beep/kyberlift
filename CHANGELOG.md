@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Python detection, second round: aliases assigned once, star imports, the `Crypto`/`Cryptodome`
+  fallback import, pyOpenSSL key generation, `set_ciphers`, PKCS#1 v1.5 padding passed to
+  `sign`/`decrypt`, and `paramiko.SSHClient.connect` with a key. Held-out recall 0.67 (new set).
+- Java detection, second round: algorithm names built by concatenation or a conditional, static
+  imports of JWT constants, `HttpClient` and Apache `SSLContexts`, `jdk.tls.namedGroups` set as a
+  system property, and more Bouncy Castle classes. Held-out recall 0.59 (new set).
+- Every rule any analyzer can emit is now checked to have a risk policy; two Python rules were
+  missing one and showed "No classification policy exists".
+
 ## 0.2.0 — 2026-11-14 (pre-release)
 
 Background jobs, a verification sandbox proven under gVisor, a second Go detection round, and

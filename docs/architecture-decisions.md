@@ -413,3 +413,24 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
 * Verified: the 23 benchmark files that need only the JDK compile with javac 21. Not verified: the
   9 that use third-party libraries were not compiled, and the analyzer has not been run on a real
   Java project.
+
+## ADR-029 — Second detection round for Python and Java
+* Python: a name assigned exactly once in the whole file, from something the imports resolve, is
+  an alias (to a listed symbol) or an instance (of a resolved class). Any second assignment, any
+  parameter, def or class of the same name, or an import of it, still makes it unresolved.
+* Python: a star import is followed only for listed symbols and only when one star import provides
+  the name. A fallback import between `Crypto` and `Cryptodome` is one library, not a conflict; any
+  other fallback (for example between two `jwt` modules) remains unresolved.
+* Python: the few method calls matched without a resolved receiver each carry something else that
+  settles them: an argument resolved through the imports (`TYPE_RSA`), a receiver assigned from a
+  resolved constructor (`SSHClient`), or a method name specific to `ssl` in a file importing `ssl`.
+* Java: an argument is evaluated only when it is a literal, a same-file `String` constant, a `+`
+  chain of those, or a conditional whose two branches are. Both branches are reported. Anything
+  else is still "not statically resolved".
+* Java: `System.setProperty("jdk.tls.namedGroups", ...)` is reported at HIGH confidence; it applies
+  JVM-wide from the moment it runs.
+* A test now extracts every rule id from the three analyzers' sources and fails if any lacks a
+  policy entry. It found two (`py-tls-ciphers`, `py-ssh-publickey-auth`).
+* Each language's held-out set moved to its development set after this round; new held-out sets
+  were written and scored once (Python 0.67, Java 0.59 recall). Not tuned against.
+

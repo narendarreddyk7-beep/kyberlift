@@ -142,3 +142,25 @@ def test_new_rule_families_have_a_policy_and_do_not_overclaim():
     assert "ML-KEM" not in ssh_auth.recommended_next_step  # a KEM is not a replacement for a signature
     for rule in ("go-nacl-box", "go-nacl-box-keygen"):
         assert classify(rule, {}, ctx).risk_level is RiskLevel.HIGH
+
+
+def test_every_rule_any_analyzer_can_emit_has_a_policy():
+    """A rule without one falls back to 'No classification policy exists', which no user should see."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    sources = [
+        *(root / "go" / "analyzer").glob("*.go"),
+        root / "packages/kyberlift/scanner/python_analyzer.py",
+        root / "packages/kyberlift/scanner/java_analyzer.py",
+    ]
+    ids = set()
+    for src in sources:
+        if src.name.endswith("_test.go"):
+            continue
+        ids |= set(re.findall(r'"((?:go|py|java)-[a-z0-9-]+)"', src.read_text()))
+    ids -= {"go-version"}  # not a rule id
+    assert len(ids) > 60
+    missing = sorted(r for r in ids if classify(r, {}, NO_CTX).risk_rationale.startswith("No classification policy"))
+    assert missing == []

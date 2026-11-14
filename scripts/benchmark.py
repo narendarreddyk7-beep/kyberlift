@@ -202,17 +202,18 @@ no longer measures anything new; it guards against regressions.
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
 
-**python** (`tests/benchmark/python`) is what the Python analyzer was written against, so it is
-optimistic by construction, like the Go fixtures. **python-held-out** was written after the analyzer
-and scored once; nothing was changed afterwards. One of its cases counts twice against the scanner:
-`padding.PKCS1v15()` passed straight to `sign()` is reported as "RSA PKCS#1 v1.5, purpose unknown"
-where a reviewer wants "RSA signature", so it is scored as one miss and one false alarm. It is a
-real use of RSA reported under a less specific rule.
+**python** and **java** hold the cases each analyzer was written or improved against, so they are
+optimistic by construction, like the Go fixtures. They include each language's first held-out set,
+which was moved there after the second round fixed its misses (Python scored recall 0.56 and Java
+0.50 on those sets when they were new). **python-held-out** and **java-held-out** are new sets,
+written after the second round and scored once; nothing was changed afterwards.
 
-**java** and **java-held-out** follow the same method for the Java analyzer. Its two held-out false
-alarms are both "algorithm not statically resolved" on lines where a human can read the answer
-(`"SHA256" + "withRSA"`, and a ternary between two literals): the scanner says "cannot tell" where a
-reviewer can tell, which is scored as a miss and a false alarm.
+Python's current misses are JWT algorithms held in a module constant, the `PyJWT` class API,
+`paramiko.Transport`, and TLS opened by `requests`. Java's two false alarms are again "algorithm not
+statically resolved" on lines a reviewer can read (an instance field, and a constant of a nested
+class), scored as a miss and a false alarm each; its other misses are a named-groups array held in
+a constant, Bouncy Castle's JCA-only algorithm names, OkHttp, `SSLSocketFactory.getDefault()`, and
+Nimbus signer classes.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.
