@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Kyberlift: find the cryptography in Go, Python and Java code; upgrade Go safely, with proof, before quantum computers break it">
+  <defs>
+    <pattern id="lattice" x="0" y="0" width="44" height="44" patternUnits="userSpaceOnUse">
+      <circle cx="22" cy="22" r="2.4" fill="#46618F"/>
+    </pattern>
+    <linearGradient id="reveal" x1="640" y1="0" x2="1280" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="1"/>
+    </linearGradient>
+    <mask id="fade"><rect x="640" y="0" width="640" height="640" fill="url(#reveal)"/></mask>
+    <linearGradient id="shift" x1="96" y1="0" x2="400" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F2A65A"/><stop offset="1" stop-color="#6FE3C4"/>
+    </linearGradient>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6C8CE8"/>
+    </marker>
+    <marker id="tipm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6FE3C4"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="640" fill="#0E1726"/>
+  <rect x="640" y="0" width="640" height="640" fill="url(#lattice)" mask="url(#fade)"/>
+  <g stroke-linecap="round">
+    <line x1="990" y1="300" x2="1186" y2="344" stroke="#6C8CE8" stroke-width="3" marker-end="url(#tip)"/>
+    <line x1="990" y1="300" x2="1142" y2="432" stroke="#6C8CE8" stroke-width="3" marker-end="url(#tip)"/>
+    <line x1="990" y1="300" x2="1032" y2="256" stroke="#6FE3C4" stroke-width="4.5" marker-end="url(#tipm)"/>
+    <circle cx="990" cy="300" r="6" fill="#E6ECF8"/>
+  </g>
+  <text x="92" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="104" font-weight="600" letter-spacing="-2.4" fill="#E6ECF8">Kyberlift</text>
+  <rect x="96" y="258" width="304" height="4" rx="2" fill="url(#shift)"/>
+  <text x="94" y="336" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="34" fill="#AFC0DC">Find the cryptography in your</text>
+  <text x="94" y="380" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="34" fill="#AFC0DC">Go, Python and Java code.</text>
+  <text x="94" y="436" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="34" fill="#E6ECF8">Upgrade Go safely, with proof,</text>
+  <text x="94" y="480" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="34" fill="#E6ECF8">before quantum computers break it.</text>
+  <text x="94" y="568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="22" fill="#7F93B5">github.com/narendarreddyk7-beep/kyberlift</text>
+  <text x="1186" y="568" text-anchor="end" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="22" fill="#7F93B5">Open source, MIT. Pre-release.</text>
+</svg>
