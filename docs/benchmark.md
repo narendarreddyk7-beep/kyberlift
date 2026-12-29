@@ -46,14 +46,19 @@ optimistic by construction.
 optimistic by construction, like the Go fixtures. They include each language's first held-out set,
 which was moved there after the second round fixed its misses (Python scored recall 0.56 and Java
 0.50 on those sets when they were new). **python-held-out** and **java-held-out** are new sets,
-written after the second round and scored once; nothing was changed afterwards.
+written after the second round and scored once. No analyzer was changed against them since. After
+the real-world trial (`docs/real-world-trial.md`) widened what counts as cryptography a reviewer
+would mark, to keys loaded from encoded data and signature algorithm names written as strings,
+that scope was applied to every set: it added one label to python-held-out (a key loaded from PEM,
+which is now found) and none to java-held-out.
 
 Python's current misses are JWT algorithms held in a module constant, the `PyJWT` class API,
-`paramiko.Transport`, and TLS opened by `requests`. Java's two false alarms are again "algorithm not
-statically resolved" on lines a reviewer can read (an instance field, and a constant of a nested
-class), scored as a miss and a false alarm each; its other misses are a named-groups array held in
-a constant, Bouncy Castle's JCA-only algorithm names, OkHttp, `SSLSocketFactory.getDefault()`, and
-Nimbus signer classes.
+`paramiko.Transport`, and TLS opened by `requests`. Two of Java's three false alarms are again
+"algorithm not statically resolved" on lines a reviewer can read (an instance field, and a constant
+of a nested class), scored as a miss and a false alarm each. The third is that instance field's
+algorithm name reported where the field is defined, because the field is not followed to its use.
+Java's other misses are a named-groups array held in a constant, Bouncy Castle's JCA-only algorithm
+names, OkHttp, `SSLSocketFactory.getDefault()`, and Nimbus signer classes.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.
@@ -64,12 +69,12 @@ independent reviewer; the repositories are small and synthetic.
 | Set | Repositories | Labelled findings | True positives | False positives | False negatives | Precision | Recall |
 |---|---|---|---|---|---|---|---|
 | held-out | 14 | 16 | 6 | 1 | 10 | 0.86 | 0.38 |
-| regression | 64 | 80 | 80 | 0 | 0 | 1.00 | 1.00 |
+| regression | 64 | 81 | 81 | 0 | 0 | 1.00 | 1.00 |
 | fixtures | 20 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
-| python-held-out | 16 | 15 | 10 | 0 | 5 | 1.00 | 0.67 |
-| python | 32 | 35 | 35 | 0 | 0 | 1.00 | 1.00 |
-| java-held-out | 16 | 17 | 10 | 2 | 7 | 0.83 | 0.59 |
-| java | 32 | 36 | 36 | 0 | 0 | 1.00 | 1.00 |
+| python-held-out | 16 | 16 | 11 | 0 | 5 | 1.00 | 0.69 |
+| python | 32 | 36 | 36 | 0 | 0 | 1.00 | 1.00 |
+| java-held-out | 16 | 17 | 10 | 3 | 7 | 0.77 | 0.59 |
+| java | 32 | 40 | 40 | 0 | 0 | 1.00 | 1.00 |
 
 ### held-out set, by rule
 
@@ -108,6 +113,7 @@ independent reviewer; the repositories are small and synthetic.
 | `py-ecdsa-sign` | 2 | 0 | 0 |
 | `py-ed25519` | 2 | 0 | 0 |
 | `py-jwt-sign` | 0 | 0 | 3 |
+| `py-key-load` | 1 | 0 | 0 |
 | `py-rsa-keygen` | 1 | 0 | 0 |
 | `py-ssh-publickey-auth` | 0 | 0 | 1 |
 | `py-tls-context` | 1 | 0 | 1 |
@@ -133,13 +139,14 @@ independent reviewer; the repositories are small and synthetic.
 | `java-key-agreement` | 2 | 0 | 0 |
 | `java-pq` | 1 | 0 | 0 |
 | `java-rsa-encrypt` | 1 | 0 | 0 |
-| `java-rsa-sign` | 1 | 0 | 1 |
+| `java-rsa-sign` | 1 | 1 | 1 |
 | `java-tls-context` | 0 | 0 | 2 |
 | `java-tls-named-groups` | 1 | 0 | 1 |
 
 ### java-held-out set, every miss and every false alarm
 
 - missed `java-rsa-sign` in `algorithm-in-an-instance-field/Sig.java:9`
+- false alarm `java-rsa-sign` in `algorithm-in-an-instance-field/Sig.java:6`
 - false alarm `java-jca-unresolved` in `algorithm-in-an-instance-field/Sig.java:9`
 - missed `java-ecdsa-sign` in `bouncy-castle-jca-provider-names/Bcj.java:12`
 - missed `java-ec-key` in `constant-from-another-class-same-file/Both.java:11`
@@ -157,10 +164,10 @@ between machines and runs, so `--check` ignores it).
 
 | Set | Total | Median | Slowest |
 |---|---|---|---|
-| held-out | 0.03 s | 2 ms | 3 ms |
-| regression | 0.20 s | 3 ms | 6 ms |
-| fixtures | 0.06 s | 3 ms | 5 ms |
-| python-held-out | 0.05 s | 3 ms | 6 ms |
-| python | 0.09 s | 3 ms | 4 ms |
+| held-out | 0.05 s | 3 ms | 9 ms |
+| regression | 0.17 s | 3 ms | 3 ms |
+| fixtures | 0.06 s | 3 ms | 3 ms |
+| python-held-out | 0.04 s | 3 ms | 3 ms |
+| python | 0.09 s | 3 ms | 3 ms |
 | java-held-out | 0.04 s | 3 ms | 3 ms |
-| java | 0.08 s | 3 ms | 4 ms |
+| java | 0.09 s | 3 ms | 4 ms |

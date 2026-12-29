@@ -55,21 +55,31 @@ def test_symmetric_and_unknown_names_are_not_reported(factory, name):
     assert classify_algorithm(factory, name) is None
 
 
+def calls(src: str) -> list[str]:
+    """Rule ids of findings made from a resolved call, leaving out string-literal references."""
+    found, error = analyze_source("A.java", src)
+    assert error is None, error
+    return [f["rule_id"] for f in found if f["detection_kind"] == "CONFIRMED_CALL"]
+
+
 def test_a_class_is_resolved_only_when_the_imports_settle_it():
     call = 'Signature.getInstance("SHA256withRSA");'
-    assert rules(cls("import java.security.Signature;", call)) == ["java-rsa-sign"]
-    assert rules(cls("import java.security.*;", call)) == ["java-rsa-sign"]
-    assert rules(cls("", "java.security." + call)) == ["java-rsa-sign"]
+    assert calls(cls("import java.security.Signature;", call)) == ["java-rsa-sign"]
+    assert calls(cls("import java.security.*;", call)) == ["java-rsa-sign"]
+    assert calls(cls("", "java.security." + call)) == ["java-rsa-sign"]
     # Not imported: it is a class of the file's own package.
-    assert rules(cls("", call)) == []
+    assert calls(cls("", call)) == []
     # Imported from somewhere else.
-    assert rules(cls("import com.acme.Signature;", call)) == []
-    assert rules(cls("import com.acme.*;", call)) == []
+    assert calls(cls("import com.acme.Signature;", call)) == []
+    assert calls(cls("import com.acme.*;", call)) == []
     # Declared in this very file, even with the JCA package wildcard-imported.
     declared = "package p;\nimport java.security.*;\nclass Signature { static Object getInstance(String s) { return null; } }\n"
-    assert rules(declared + 'class B { Object f() { return Signature.getInstance("SHA256withRSA"); } }\n') == []
+    assert calls(declared + 'class B { Object f() { return Signature.getInstance("SHA256withRSA"); } }\n') == []
     # Imported twice from different places.
-    assert rules(cls("import java.security.Signature;\nimport com.acme.Signature;", call)) == []
+    assert calls(cls("import java.security.Signature;\nimport com.acme.Signature;", call)) == []
+    # The algorithm name itself is still reported, as a weaker reference rather than a call.
+    (f,) = analyze_source("A.java", cls("import com.acme.Signature;", call))[0]
+    assert (f["rule_id"], f["detection_kind"], f["confidence"]) == ("java-rsa-sign", "API_REFERENCE", "MEDIUM")
 
 
 def test_text_inside_comments_strings_and_text_blocks_is_not_code():
@@ -279,3 +289,82 @@ def test_more_tls_entry_points():
 def test_more_bouncy_castle_classes():
     bc = "import org.bouncycastle.crypto.engines.RSAEngine;\nimport org.bouncycastle.crypto.signers.Ed448Signer;"
     assert rules(cls(bc, "new RSAEngine(); new Ed448Signer(new byte[0]);")) == ["java-rsa-encrypt", "java-eddsa"]
+
+
+# ---- Found in the real-world trial (docs/real-world-trial.md) ----
+
+SPRING = "org.springframework.security.oauth2.jose.jws."
+
+
+@pytest.mark.parametrize(
+    ("imports", "body", "want"),
+    [
+        # Spring Security's defaults for the tokens it issues.
+        (f"import {SPRING}SignatureAlgorithm;", "Object a = SignatureAlgorithm.RS256;", ["java-jwt-sign"]),
+        (f"import {SPRING}SignatureAlgorithm;", "String n = SignatureAlgorithm.ES256.getName();", ["java-jwt-sign"]),
+        (f"import {SPRING}JwsAlgorithms;", "String n = JwsAlgorithms.PS512;", ["java-jwt-sign"]),
+        # HS256 is symmetric.
+        (f"import {SPRING}MacAlgorithm;", "Object a = MacAlgorithm.HS256;", []),
+        # Signature names used outside Signature.getInstance: a certificate signer, a constant.
+        ("import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;",
+         'Object s = new JcaContentSignerBuilder("SHA256withRSA").build(k);', ["java-rsa-sign"]),
+        ("", 'String alg = "SHA384WithRSAEncryption";', ["java-rsa-sign"]),
+        ("", 'String alg = "SHA256withECDSA";', ["java-ecdsa-sign"]),
+        ("", 'String alg = dyn.equals("EC") ? "SHA256withECDSA" : "SHA256withRSA";', ["java-ecdsa-sign", "java-rsa-sign"]),
+        # Reported once, by the call, when the name is passed straight to Signature.getInstance.
+        ("import java.security.Signature;", 'Signature s = Signature.getInstance("SHA256withRSA");', ["java-rsa-sign"]),
+        # An RSA cipher transformation held in an enum, as Spring Security's RsaAlgorithm does.
+        ("", 'String t = "RSA/ECB/OAEPPadding";', ["java-rsa-encrypt"]),
+        # A bare "RSA" could be a key generator, a key factory or a cipher: not reported on its own.
+        ("", 'String t = "RSA";', []),
+        # Not signature names: a hash, a sentence that contains one, a symmetric cipher.
+        ("", 'String a = "SHA-256"; String b = "uses SHA256withRSA"; String c = "AES/GCM/NoPadding";', []),
+    ],
+)  # fmt: skip
+def test_trial_misses_are_reported(imports, body, want):
+    found, error = analyze_source("A.java", cls(imports, body))
+    assert error is None
+    assert [f["rule_id"] for f in found if f["rule_id"] != "java-import-only"] == want
+
+
+def test_a_signature_name_literal_is_a_medium_confidence_reference():
+    (f,) = analyze_source("A.java", cls("", 'String alg = "SHA256withRSA";'))[0]
+    assert f["confidence"] == "MEDIUM" and f["evidence_type"] == "TOKEN_STRING_LITERAL"
+    assert f["detection_kind"] == "API_REFERENCE" and f["attributes"]["jca_name"] == "SHA256withRSA"
+
+
+def test_keyfactory_loads_keys_so_its_purpose_is_not_key_generation():
+    body = 'KeyFactory f = KeyFactory.getInstance("RSA"); KeyPairGenerator g = KeyPairGenerator.getInstance("EC");'
+    found, _ = analyze_source(
+        "A.java", cls("import java.security.KeyFactory;\nimport java.security.KeyPairGenerator;", body)
+    )
+    assert [(f["algorithm"], f["cryptographic_purpose"]) for f in found] == [
+        ("RSA", "UNKNOWN"),
+        ("Elliptic curve (ECDSA or ECDH)", "KEY_GENERATION"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rel", "in_test"),
+    [
+        ("testsuite/utils/src/main/java/A.java", True),  # Keycloak's test-suite module
+        ("itest/context/src/integration-test/java/A.java", True),
+        ("core/src/testFixtures/java/A.java", True),
+        ("core/src/test/java/A.java", True),
+        ("core/src/main/java/ATest.java", True),
+        ("core/src/main/java/A.java", False),
+        ("contest/src/main/java/A.java", False),
+    ],
+)
+def test_test_source_sets_and_test_suite_modules_are_test_code(rel, in_test):
+    (f,) = analyze_source(rel, cls("", 'String alg = "SHA256withRSA";'))[0]
+    assert f["in_test_file"] is in_test
+
+
+def test_a_name_reported_where_a_constant_is_used_is_not_reported_again_at_the_constant():
+    src = (
+        "package p;\nimport java.security.Signature;\nclass A {\n"
+        '  private static final String ALG = "SHA256withRSA";\n'
+        "  Signature s() throws Exception { return Signature.getInstance(ALG); }\n}\n"
+    )
+    assert [(f["start_line"], f["rule_id"]) for f in analyze_source("A.java", src)[0]] == [(5, "java-rsa-sign")]

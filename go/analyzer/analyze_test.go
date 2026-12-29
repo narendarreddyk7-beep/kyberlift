@@ -35,6 +35,15 @@ var _ rsa.PublicKey`, "go-import-only"},
 		{"wrong package same symbol", `package p
 import rsa "example.test/notcrypto/rsa"
 func f() { rsa.SignPSS() }`, ""},
+		{"PKCS #1 key parsing is RSA", `package p
+import "crypto/x509"
+func f(b []byte) { x509.ParsePKCS1PrivateKey(b) }`, "go-x509-parse-key"},
+		{"SEC 1 key encoding is an elliptic curve", `package p
+import "crypto/x509"
+func f(k any) { x509.MarshalECPrivateKey(nil) }`, "go-x509-parse-key"},
+		{"PKCS #8 parsing does not fix the algorithm", `package p
+import "crypto/x509"
+func f(b []byte) { x509.ParsePKCS8PrivateKey(b) }`, "go-import-only"},
 		{"comment and string only", `package p
 // rsa.GenerateKey(rand.Reader, 2048)
 const s = "crypto/rsa rsa.SignPSS ecdsa.Sign"`, ""},
@@ -256,7 +265,7 @@ func (other) Sign() {}
 func f(o other) { s := o.Sign; _ = s }`, "go-import-only"},
 		{"x509 parse with a single documented key type", `package p
 import "crypto/x509"
-func f(der []byte) { k, _ := x509.ParsePKCS1PrivateKey(der); k.Sign(nil, nil, nil) }`, "go-import-only,go-rsa-sign"},
+func f(der []byte) { k, _ := x509.ParsePKCS1PrivateKey(der); k.Sign(nil, nil, nil) }`, "go-x509-parse-key,go-rsa-sign"},
 		{"x509 parse that returns any is not resolved", `package p
 import "crypto/x509"
 type signer interface{ Sign(a, b, c any) }

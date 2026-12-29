@@ -451,3 +451,28 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   `any` stay unresolved.
 * The held-out set was rotated again and the new one scored once: precision 0.86, recall 0.38.
 
+
+## ADR-031 — Changes from the real-world trial, and a wider label scope
+* Version 0.3.0 was run on 14 open-source projects (`docs/real-world-trial.md`). Every change in this
+  round comes from that trial; none was made against a benchmark set.
+* Keys read from encoded data are now reported: Go's PKCS #1 and SEC 1 functions (which fix the
+  algorithm) as `go-x509-parse-key`, and Python's `load_*_key` functions (which do not) as
+  `py-key-load`, with an unknown algorithm. PKCS #8 and PKIX functions in Go stay unreported: they
+  return `any`, and the result is followed to its use as before.
+* pyOpenSSL contexts get their own rule, `py-pyopenssl-context`, because pyOpenSSL usually runs on
+  the OpenSSL bundled with `cryptography`, not the system's, so the check to run differs from `ssl`.
+* Java string literals that are exactly a standard signature name (`SHA256withRSA`) or an RSA cipher
+  transformation (`RSA/ECB/OAEPPadding`) are reported at MEDIUM confidence as `API_REFERENCE`, under
+  the same rules as the call they name, once per name per line, and not where a finding on that line
+  or the same name elsewhere in the file already reports it. A bare `RSA` is not reported: it is as
+  likely a key factory as a cipher. Text that merely contains such a name is not matched.
+* Test code is recognised by folder as well as file name: Python `test`/`tests` folders, Java
+  `testsuite` modules and Maven or Gradle test source sets.
+* Scope of the labels: keys read from encoded data and algorithm names written as strings now count
+  as cryptography a reviewer would mark. The scope was applied to every set, held-out ones included,
+  by searching all sets for those patterns rather than labelling only where the scanner reported
+  something. This added one label to python-held-out and none to java-held-out.
+* Accepted consequence: on java-held-out, a field's algorithm name is now reported where the field is
+  defined, because the field is still not followed to its use. That is scored as a false alarm, and
+  java-held-out precision falls from 0.83 to 0.77. The benchmark test allows such a false alarm only
+  in the same file and under the same rule as a missed label.

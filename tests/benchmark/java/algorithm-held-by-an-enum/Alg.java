@@ -3,8 +3,8 @@ package held.enums;
 import java.security.Signature;
 
 public enum Alg {
-    RS256("SHA256withRSA"),
-    ES256("SHA256withECDSA");
+    RS256("SHA256withRSA"), // want: java-rsa-sign
+    ES256("SHA256withECDSA"); // want: java-ecdsa-sign
 
     private final String jcaName;
 

@@ -185,11 +185,11 @@
         <thead><tr><th scope="col">Language</th><th scope="col">What Kyberlift does</th><th scope="col">Precision</th><th scope="col">Recall</th></tr></thead>
         <tbody>
           <tr><td>Go</td><td><span class="fix">Finds and fixes</span>: two recipes, verified patches, pull requests</td><td class="num">0.86</td><td class="num">0.38</td></tr>
-          <tr><td>Python</td><td><span class="nofix">Finds only</span>: <code>cryptography</code>, PyCryptodome, PyJWT, paramiko, <code>ssl</code> and more</td><td class="num">1.00</td><td class="num">0.67</td></tr>
-          <tr><td>Java</td><td><span class="nofix">Finds only</span>: JCA, TLS settings, JWT libraries, Bouncy Castle</td><td class="num">0.83</td><td class="num">0.59</td></tr>
+          <tr><td>Python</td><td><span class="nofix">Finds only</span>: <code>cryptography</code>, PyCryptodome, PyJWT, paramiko, <code>ssl</code> and more</td><td class="num">1.00</td><td class="num">0.69</td></tr>
+          <tr><td>Java</td><td><span class="nofix">Finds only</span>: JCA, TLS settings, JWT libraries, Bouncy Castle</td><td class="num">0.77</td><td class="num">0.59</td></tr>
         </tbody>
       </table>
-      <p class="muted" style="margin-top:14px;font-size:15px">Every false alarm so far is a "not resolved" on a line that does contain cryptography. Figures as of version 0.3.0.</p>
+      <p class="muted" style="margin-top:14px;font-size:15px">Every false alarm so far points at a line that does contain cryptography, reported less precisely than a reviewer would. Figures as of version 0.4.0.</p>
     </section>
 
     <section aria-labelledby="rules-h">

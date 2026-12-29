@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const analyzerVersion = "0.2.0"
+const analyzerVersion = "0.3.0"
 const outputSchemaVersion = "1"
 
 type SkippedFile struct {

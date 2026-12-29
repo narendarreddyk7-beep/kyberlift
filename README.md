@@ -4,7 +4,7 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/status-pre--release%200.3.0-F2A65A?style=flat-square" alt="status: pre-release 0.3.0">
+<img src="https://img.shields.io/badge/status-pre--release%200.4.0-F2A65A?style=flat-square" alt="status: pre-release 0.4.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
 <img src="https://img.shields.io/badge/detection-measured%20on%20194%20labelled%20repos-6FE3C4?style=flat-square" alt="detection: measured on 194 labelled repositories, misses published">
@@ -116,16 +116,18 @@ the migration options for that finding:
 | CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests, and background jobs with live progress | Single sign-on, cancelling a running job |
 
 **Measured, not claimed.** 194 small labelled repositories, in seven sets. Across all of them the
-scanner raised **three false alarms**, all of the same kind: "not resolved" on a line where a
-reviewer can read the answer (one in Go, two in Java). It has never reported cryptography that is
-not there.
+scanner raised **four false alarms** (one in Go, three in Java). Three are "not resolved" on a line
+where a reviewer can read the answer; the fourth reports an algorithm name where a field is defined
+instead of where it is used. None of them reports cryptography that is not there. It has also been
+run on 14 well-known open-source projects, with every finding sampled and every miss traced:
+[`docs/real-world-trial.md`](docs/real-world-trial.md).
 
 What it misses is published too. On a held-out set written specifically to defeat it (type
 switches, generics, closures, functions of other packages, structs held in maps), it finds **38%**
 of what a reviewer would mark. The set is replaced every time the scanner is improved against it;
 the earlier ones scored 40%, 40% and 36% when new, so the improvements close measured gaps without
 yet moving this number much. On the regression set it finds **100%**. Real code sits
-between the two. On their own current held-out sets the Python analyzer finds **67%** and the Java analyzer **59%**
+between the two. On their own current held-out sets the Python analyzer finds **69%** and the Java analyzer **59%**
 (their first held-out sets scored 56% and 50% when new). Every individual miss is named in
 [`docs/benchmark.md`](docs/benchmark.md), and the test suite checks those numbers so they cannot
 drift from the code — including a test that fails if the held-out set ever stops finding

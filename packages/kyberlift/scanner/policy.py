@@ -139,6 +139,17 @@ _STATIC: dict[str, Classification] = {
         "Check the surrounding call (reported separately when recognised) to determine the purpose.",
         MigrationStatus.NEEDS_CONTEXT,
     ),
+    "go-x509-parse-key": Classification(
+        QV,
+        RiskLevel.UNKNOWN,
+        "The encoding fixes the algorithm (PKCS #1 is always RSA, SEC 1 always an elliptic curve), and both "
+        "are quantum-vulnerable, but loading or saving a key does not show whether it is used for signatures, "
+        "encryption or key agreement, so exposure cannot be rated.",
+        "An RSA or elliptic-curve key is read from, or written to, its encoded form.",
+        "Trace where this key comes from and what it is used for: key files and their storage are part of "
+        "any migration plan.",
+        MigrationStatus.NEEDS_CONTEXT,
+    ),
     "go-x509-create": Classification(
         QuantumRelevance.NOT_DETERMINED,
         RiskLevel.UNKNOWN,
@@ -465,6 +476,26 @@ _STATIC["py-tls-context"] = Classification(
     "A TLS context is created with OpenSSL's default key exchange groups.",
     "On each deployment target run: python -c \"import ssl; print(ssl.OPENSSL_VERSION)\". With 3.5 or later, "
     "confirm with a handshake test that a hybrid group is negotiated with your real peers. " + _PEER_NOTE,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-pyopenssl-context"] = Classification(
+    QuantumRelevance.NOT_DETERMINED, RiskLevel.UNKNOWN,
+    "pyOpenSSL uses the key exchange groups of the OpenSSL it is built against, usually the copy bundled "
+    "with the cryptography package rather than the system's. OpenSSL 3.5 and later offer the hybrid group "
+    "X25519MLKEM768 by default; older versions offer classical groups only.",
+    "A TLS context is created with pyOpenSSL, using OpenSSL's default key exchange groups.",
+    "On each deployment target run: python -c \"from OpenSSL import SSL; "
+    "print(SSL.OpenSSL_version(SSL.OPENSSL_VERSION))\". With 3.5 or later, confirm with a handshake test "
+    "that a hybrid group is negotiated with your real peers. " + _PEER_NOTE,
+    MigrationStatus.NEEDS_CONTEXT,
+)  # fmt: skip
+_STATIC["py-key-load"] = Classification(
+    QuantumRelevance.NOT_DETERMINED, RiskLevel.UNKNOWN,
+    "The key's algorithm is decided by the key data, not by the call, so it cannot be determined statically. "
+    "RSA, elliptic-curve and Ed25519 keys are all quantum-vulnerable.",
+    "A key is loaded from PEM, DER or OpenSSH data.",
+    "Find which key files or secrets reach this call and what algorithm they hold, then trace what the key "
+    "is used for." + _PY_REVIEW,
     MigrationStatus.NEEDS_CONTEXT,
 )  # fmt: skip
 _STATIC["py-pq-library"] = Classification(

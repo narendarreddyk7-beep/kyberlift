@@ -78,6 +78,26 @@ def _module_context(file_path: str, modules: list[ModuleInfo], directives: list[
     return ModuleContext(go_version=mod.go_version if mod and mod.go_version else None, mlkem_disabled_by=disabled)
 
 
+def _merge_skipped_dirs(results: list[tuple[str, dict[str, Any]]]) -> list[dict[str, str]]:
+    """One entry per skipped directory, saying which analyzers skipped it.
+
+    Every analyzer walks the same tree but by its own language's rules: the Go analyzer ignores
+    directories that start with "_" as the Go tool does, while Python still scans a package named
+    _internal. Listing such a directory as simply "ignored" would tell the reader it was never read.
+    """
+    by_path: dict[str, tuple[str, list[str]]] = {}
+    for label, result in results:
+        for entry in result["skipped_dirs"]:
+            by_path.setdefault(entry["path"], (entry["reason"], []))[1].append(label)
+    merged = []
+    for path, (reason, who) in sorted(by_path.items()):
+        if len(who) < len(results):
+            analyzers = f"{' and '.join(who)} analyzer{'s' if len(who) > 1 else ''}"
+            reason = f"{reason} by the {analyzers} only; other languages were scanned there"
+        merged.append({"path": path, "reason": reason})
+    return merged
+
+
 def scan_path(
     path: str | os.PathLike[str],
     *,
@@ -108,10 +128,7 @@ def scan_path(
         key=lambda r: (r["file_path"], r["start_line"], r["start_column"]),
     )
     skipped_files = [*raw["skipped_files"], *(x for o in others for x in o["skipped_files"])]
-    # Every analyzer walks the same tree, so a directory several of them ignore is listed once.
-    skipped_dirs = list(
-        {x["path"]: x for x in [*raw["skipped_dirs"], *(x for o in others for x in o["skipped_dirs"])]}.values()
-    )
+    skipped_dirs = _merge_skipped_dirs([("Go", raw), ("Python", others[0]), ("Java", others[1])])
     parse_errors = [*raw["parse_errors"], *(x for o in others for x in o["parse_errors"])]
     modules = [ModuleInfo(**m) for m in raw["modules"]]
     directives = [DebugDirective(**d) for d in raw["debug_directives"]]

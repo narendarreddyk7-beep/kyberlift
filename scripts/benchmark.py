@@ -210,14 +210,19 @@ optimistic by construction.
 optimistic by construction, like the Go fixtures. They include each language's first held-out set,
 which was moved there after the second round fixed its misses (Python scored recall 0.56 and Java
 0.50 on those sets when they were new). **python-held-out** and **java-held-out** are new sets,
-written after the second round and scored once; nothing was changed afterwards.
+written after the second round and scored once. No analyzer was changed against them since. After
+the real-world trial (`docs/real-world-trial.md`) widened what counts as cryptography a reviewer
+would mark, to keys loaded from encoded data and signature algorithm names written as strings,
+that scope was applied to every set: it added one label to python-held-out (a key loaded from PEM,
+which is now found) and none to java-held-out.
 
 Python's current misses are JWT algorithms held in a module constant, the `PyJWT` class API,
-`paramiko.Transport`, and TLS opened by `requests`. Java's two false alarms are again "algorithm not
-statically resolved" on lines a reviewer can read (an instance field, and a constant of a nested
-class), scored as a miss and a false alarm each; its other misses are a named-groups array held in
-a constant, Bouncy Castle's JCA-only algorithm names, OkHttp, `SSLSocketFactory.getDefault()`, and
-Nimbus signer classes.
+`paramiko.Transport`, and TLS opened by `requests`. Two of Java's three false alarms are again
+"algorithm not statically resolved" on lines a reviewer can read (an instance field, and a constant
+of a nested class), scored as a miss and a false alarm each. The third is that instance field's
+algorithm name reported where the field is defined, because the field is not followed to its use.
+Java's other misses are a named-groups array held in a constant, Bouncy Castle's JCA-only algorithm
+names, OkHttp, `SSLSocketFactory.getDefault()`, and Nimbus signer classes.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.

@@ -49,12 +49,15 @@ def test_the_held_out_sets_still_probe_something(name):
 @pytest.mark.parametrize("name", list(benchmark.SETS))
 def test_every_false_alarm_is_a_less_specific_report_of_labelled_crypto(name):
     """The README claims the scanner never reports cryptography that is not there. A false alarm is
-    allowed only on a line where a reviewer labelled cryptography under another rule (for example
-    "algorithm not resolved" where the label names the algorithm)."""
+    allowed only where it reports labelled cryptography less precisely: on a labelled line under another
+    rule (for example "algorithm not resolved" where the label names the algorithm), or under the
+    labelled rule in the same file where the labelled use was missed (an algorithm name reported where
+    it is defined, because the field or constant could not be followed to its use)."""
     bench = next(s for s in benchmark.run() if s.name == name)
     for case in bench.cases:
         missed = {(f, n) for f, n, _ in case.fn}
-        stray = [(f, n, r) for f, n, r in case.fp if (f, n) not in missed]
+        missed_rules = {(f, r) for f, _, r in case.fn}
+        stray = [(f, n, r) for f, n, r in case.fp if (f, n) not in missed and (f, r) not in missed_rules]
         assert stray == [], f"{name}/{case.name}: reported where nothing is labelled: {stray}"
 
 

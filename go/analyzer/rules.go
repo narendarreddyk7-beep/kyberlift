@@ -114,6 +114,13 @@ var symbolRules = map[string]map[string]rule{
 	"crypto/x509": {
 		"CreateCertificate":        {"go-x509-create", "X.509 (signature algorithm not statically determined)", PurposeCertificateUsage, "certificate-issuance"},
 		"CreateCertificateRequest": {"go-x509-create", "X.509 (signature algorithm not statically determined)", PurposeCertificateUsage, "certificate-request"},
+		// Key encodings that fix the algorithm. PKCS #8 and PKIX ones do not, and are left alone.
+		"ParsePKCS1PrivateKey":   {"go-x509-parse-key", "RSA", PurposeUnknown, "key-import"},
+		"ParsePKCS1PublicKey":    {"go-x509-parse-key", "RSA", PurposeUnknown, "key-import"},
+		"MarshalPKCS1PrivateKey": {"go-x509-parse-key", "RSA", PurposeUnknown, "key-export"},
+		"MarshalPKCS1PublicKey":  {"go-x509-parse-key", "RSA", PurposeUnknown, "key-export"},
+		"ParseECPrivateKey":      {"go-x509-parse-key", "Elliptic curve (ECDSA or ECDH)", PurposeUnknown, "key-import"},
+		"MarshalECPrivateKey":    {"go-x509-parse-key", "Elliptic curve (ECDSA or ECDH)", PurposeUnknown, "key-export"},
 		// SignatureAlgorithm constants.
 		"SHA256WithRSA":    {"go-x509-sigalg", "RSA-PKCS1v15", PurposeCertificateUsage, "certificate-signature-algorithm"},
 		"SHA384WithRSA":    {"go-x509-sigalg", "RSA-PKCS1v15", PurposeCertificateUsage, "certificate-signature-algorithm"},

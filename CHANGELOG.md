@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.4.0 — 2026-12-29 (pre-release)
+
+Found by running 0.3.0 on 14 well-known open-source projects (`docs/real-world-trial.md`).
+
+### Added
+- pyOpenSSL TLS contexts (`SSL.Context`) are reported, with how to check the OpenSSL version
+  pyOpenSSL actually uses.
+- Keys read from encoded data: Go `x509.ParsePKCS1PrivateKey`, `ParsePKCS1PublicKey`,
+  `ParseECPrivateKey` and their `Marshal` counterparts; Python `load_pem_private_key` and the other
+  `cryptography` key loaders, and pyOpenSSL `load_privatekey`.
+- Spring Security's `SignatureAlgorithm` enum and `JwsAlgorithms` constants, which set the defaults
+  for tokens Spring applications issue.
+- Java signature names (`"SHA256withRSA"`) and RSA cipher transformations (`"RSA/ECB/OAEPPadding"`)
+  written as string literals, as MEDIUM-confidence references: certificate signers, enums and
+  constants that were missed before.
+- `docs/real-world-trial.md`: the projects, how findings and misses were checked, what was fixed and
+  what was not.
+
+### Fixed
+- Python files in a `test`/`tests` folder, and Java files in a `testsuite` module or a Maven or
+  Gradle test source set, were labelled as product code and rated as such.
+- The skipped-folder list repeated the Go analyzer's skips for every language, so a Python package
+  such as Certbot's `_internal` was listed as ignored although it had been scanned. Each entry now
+  says which analyzers skipped it.
+- `KeyFactory.getInstance("RSA")` was labelled key generation; it converts an existing key, so its
+  purpose is now unknown.
+
+### Changed
+- The benchmark counts keys read from encoded data and algorithm names written as strings as
+  labelled cryptography, in every set (ADR-031). Python held-out recall is now 0.69 (one label added
+  and found). Java held-out precision is 0.77, down from 0.83: an instance field's algorithm name is
+  now reported where the field is defined, because the field is still not followed to its use.
+- Analyzer versions are 0.3.0.
+
 ## 0.3.0 — 2026-11-14 (pre-release)
 
 ### Added

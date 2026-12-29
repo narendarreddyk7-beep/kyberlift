@@ -272,3 +272,67 @@ def test_cipher_string_records_which_key_exchanges_it_names():
     (f,) = analyze_source("x.py", "import ssl\nc = make()\nc.set_ciphers('ECDHE+AESGCM:!kRSA:DHE-RSA-AES256-SHA')\n")[0]
     assert f["attributes"]["classical_kex_named"] == ["DHE", "ECDHE", "RSA"]
     assert "TLS 1.3" in f["assumptions"][1] and f["confidence"] == "MEDIUM"
+
+
+# ---- Found in the real-world trial (docs/real-world-trial.md) ----
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        # pyOpenSSL contexts: mitmproxy, Synapse and Certbot set up TLS this way.
+        ("from OpenSSL import SSL\nctx = SSL.Context(SSL.TLS_METHOD)\n", ["py-pyopenssl-context"]),
+        ("import OpenSSL.SSL\nctx = OpenSSL.SSL.Context(OpenSSL.SSL.SSLv23_METHOD)\n", ["py-pyopenssl-context"]),
+        # Keys loaded from files: the algorithm is in the key data, not in the call.
+        ("from cryptography.hazmat.primitives import serialization\n"
+         "k = serialization.load_pem_private_key(data, password=None)\n", ["py-key-load"]),
+        ("from cryptography.hazmat.primitives.serialization import load_ssh_public_key\n"
+         "k = load_ssh_public_key(data)\n", ["py-key-load"]),
+        ("from OpenSSL import crypto\nk = crypto.load_privatekey(crypto.FILETYPE_PEM, pem)\n", ["py-key-load"]),
+    ],
+)  # fmt: skip
+def test_trial_misses_are_reported(src, want):
+    assert rules(src) == want
+
+
+@pytest.mark.parametrize(
+    ("src", "rule"),
+    [
+        # Something else called Context, or a loader of the same name from another library.
+        ("class SSL:\n    @staticmethod\n    def Context(m): pass\nSSL.Context(1)\n", None),
+        ("from mylib import load_pem_private_key\nk = load_pem_private_key(data)\n", None),
+    ],
+)
+def test_trial_lookalikes_stay_unreported(src, rule):
+    assert [r for r in rules(src) if r != "py-import-only"] == ([rule] if rule else [])
+
+
+@pytest.mark.parametrize(
+    ("rel", "in_test"),
+    [
+        ("tests/agent.py", True),  # paramiko's test helpers
+        ("src/pkg/test/helpers.py", True),
+        ("acme/src/acme/_internal/tests/jws_test.py", True),
+        ("test_crypto.py", True),
+        ("conftest.py", True),
+        ("paramiko/util.py", False),
+        ("latest/attestation.py", False),  # "test" inside a word is not a test folder
+        ("contest/x.py", False),
+    ],
+)
+def test_files_in_test_folders_are_test_code(rel, in_test):
+    (f,) = analyze_source(rel, "import ssl\nc = ssl.create_default_context()\n")[0]
+    assert f["in_test_file"] is in_test
+
+
+def test_a_folder_only_the_go_analyzer_skips_is_not_reported_as_unread(tmp_path):
+    # Go ignores directories that start with "_"; Python packages such as Certbot's _internal are code.
+    pkg = tmp_path / "pkg" / "_internal"
+    pkg.mkdir(parents=True)
+    (pkg / "keys.py").write_text(ASYM + "rsa\nk = rsa.generate_private_key(65537, 2048)\n")
+    (tmp_path / "node_modules").mkdir()
+    result = scan_path(tmp_path)
+    assert [f.file_path for f in result.findings] == ["pkg/_internal/keys.py"]
+    reasons = {s.path: s.reason for s in result.skipped_dirs}
+    assert "Go analyzer only; other languages were scanned there" in reasons["pkg/_internal"]
+    assert reasons["node_modules"] == "ignored directory"  # skipped by every analyzer

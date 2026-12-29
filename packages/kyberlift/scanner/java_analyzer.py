@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-java-analyzer"
-ANALYZER_VERSION = "0.2.0"
+ANALYZER_VERSION = "0.3.0"
 IGNORED_DIRS = frozenset({"node_modules", "vendor", "third_party", "target", "build", "out", "generated"})
 MAX_SNIPPET_LINES = 12
 
@@ -108,7 +108,13 @@ BOUNCY_CASTLE: dict[str, Rule] = {
 }
 
 # JWT libraries: the constant (or factory method) names the algorithm.
-JWT_CONSTANT_CLASSES = {"io.jsonwebtoken.SignatureAlgorithm", "com.nimbusds.jose.JWSAlgorithm"}
+JWT_CONSTANT_CLASSES = {
+    "io.jsonwebtoken.SignatureAlgorithm",
+    "com.nimbusds.jose.JWSAlgorithm",
+    # Spring Security's own names: the SignatureAlgorithm enum and the JwsAlgorithms string constants.
+    "org.springframework.security.oauth2.jose.jws.SignatureAlgorithm",
+    "org.springframework.security.oauth2.jose.jws.JwsAlgorithms",
+}
 JWT_SIG_HOLDER = "io.jsonwebtoken.Jwts"  # Jwts.SIG.RS256
 JWT_AUTH0 = "com.auth0.jwt.algorithms.Algorithm"  # Algorithm.RSA256(key)
 JWT_NAMES = {
@@ -166,13 +172,14 @@ def classify_algorithm(factory: str, name: str) -> Rule | None:
         if n in {"ECDH", "ECDHC", "ECMQV", "DH", "DIFFIEHELLMAN", "X25519", "X448", "XDH", "DHKEM"}:
             return Rule("java-key-agreement", name, KEX, op)
         return None
-    # KeyPairGenerator and KeyFactory
+    # KeyPairGenerator creates keys; KeyFactory converts existing ones, which says nothing about their use.
+    keys = UNKNOWN if factory == "java.security.KeyFactory" else KEYS
     if n in {"RSA", "RSASSA-PSS"}:
-        return Rule("java-rsa-key", "RSA", KEYS, op)
+        return Rule("java-rsa-key", "RSA", keys, op)
     if n in {"EC", "ECDSA", "ECDH"}:
-        return Rule("java-ec-key", "Elliptic curve (ECDSA or ECDH)", KEYS, op)
+        return Rule("java-ec-key", "Elliptic curve (ECDSA or ECDH)", keys, op)
     if n == "DSA":
-        return Rule("java-dsa-key", "DSA", KEYS, op)
+        return Rule("java-dsa-key", "DSA", keys, op)
     if n in {"DH", "DIFFIEHELLMAN"}:
         return Rule("java-dh", "Diffie-Hellman", KEX, op)
     if n in {"X25519", "X448", "XDH"}:
@@ -578,17 +585,21 @@ def _use(f: _File, cls: str, first: Tok, rest: list[Tok], end: int, after_new: b
         f.emit(first, last, BOUNCY_CASTLE[cls], cls, "CONFIRMED_CALL", "TOKEN_NEW", "HIGH")
         return
     alg: str | None = None
-    if cls in JWT_CONSTANT_CLASSES and len(member) == 1:
-        alg = JWT_NAMES.get(member[0])
+    named = ""
+    if cls in JWT_CONSTANT_CLASSES and member:  # SignatureAlgorithm.RS256, or SignatureAlgorithm.RS256.getName()
+        named = member[0]
+        alg = JWT_NAMES.get(named)
     elif cls == JWT_SIG_HOLDER and len(member) == 2 and member[0] == "SIG":
-        alg = JWT_NAMES.get(member[1])
+        named = member[1]
+        alg = JWT_NAMES.get(named)
     elif cls == JWT_AUTH0 and len(member) == 1 and call:
-        alg = AUTH0_NAMES.get(member[0])
+        named = member[0]
+        alg = AUTH0_NAMES.get(named)
     if alg is not None:
-        f.emit(first, rest[-1], Rule("java-jwt-sign", f"{alg} ({member[-1]})", SIGN, "sign-or-verify"),
+        f.emit(first, rest[-1], Rule("java-jwt-sign", f"{alg} ({named})", SIGN, "sign-or-verify"),
                cls + "." + ".".join(member), "API_REFERENCE", "TOKEN_SELECTOR", "HIGH",
                ["The constant names the algorithm; the signing happens inside the library."],
-               {"jwt_algorithm": member[-1]})  # fmt: skip
+               {"jwt_algorithm": named})  # fmt: skip
 
 
 def _system_property(f: _File, first: Tok, open_index: int) -> None:
@@ -637,14 +648,64 @@ def _named_groups(f: _File, i: int) -> None:
            {"named_groups": names, "hybrid_listed": hybrid, "classical_listed": classical})  # fmt: skip
 
 
+# Standard JCA signature names ("SHA256withRSA", "SHA384WithRSAEncryption", "SHA256withECDSA"). As string
+# literals they are almost always algorithm identifiers, wherever they are used: a certificate signer
+# builder, a constant, a lookup table.
+_SIGNATURE_NAME = re.compile(
+    r"^(SHA(1|224|256|384|512)|SHA3-(224|256|384|512))WITH(RSA(ENCRYPTION|ANDMGF1)?|ECDSA|DSA)$"
+)
+
+
+def _signature_names(f: _File) -> None:
+    """Signature names and RSA cipher transformations written as string literals on lines nothing else reported."""
+    covered = {
+        line for r in f.out if r["rule_id"] != "java-import-only" for line in range(r["start_line"], r["end_line"] + 1)
+    }
+    # A name already reported where it is used, through a constant or field, is not reported again.
+    used = {r["algorithm"].upper() for r in f.out}
+    seen: set[tuple[int, str]] = set()  # each distinct name once per line: a ? "SHA256withECDSA" : "SHA256withRSA"
+    for tok in f.toks:
+        if tok.kind != "str" or tok.line in covered:
+            continue
+        name = tok.text.strip().upper()
+        if _SIGNATURE_NAME.match(name) or name == "RSASSA-PSS":
+            factory, what = "java.security.Signature", "signature algorithm name"
+        elif name.startswith("RSA/"):  # a Cipher transformation; a bare "RSA" could equally be a key factory
+            factory, what = "javax.crypto.Cipher", "RSA cipher transformation"
+        else:
+            continue
+        if (tok.line, name) in seen or any(a.endswith(f"({name})") for a in used):
+            continue
+        seen.add((tok.line, name))
+        rule = classify_algorithm(factory, tok.text.strip())
+        if rule is None:
+            continue
+        f.emit(tok, tok, rule, factory, "API_REFERENCE", "TOKEN_STRING_LITERAL", "MEDIUM",
+               [f"A standard JCA {what} is written as a string literal; the call that uses it was not resolved, "
+                "so where it is used is not shown here."],
+               {"jca_name": tok.text.strip()})  # fmt: skip
+
+
+# Maven and Gradle test source sets, and the conventional name of a project's test-suite module.
+_TEST_SOURCE_DIRS = ("/src/test/", "/src/it/", "/src/integration-test/", "/src/testFixtures/")
+_TEST_DIRS = frozenset({"testsuite"})
+
+
+def is_test_path(rel: str) -> bool:
+    p = PurePosixPath(rel)
+    if p.name.endswith(("Test.java", "Tests.java", "IT.java")):
+        return True
+    return any(d in f"/{rel}" for d in _TEST_SOURCE_DIRS) or any(part in _TEST_DIRS for part in p.parts[:-1])
+
+
 def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None]:
     """Findings for one file, and a message when the file could only be read in part."""
     toks, error = tokenize(src)
-    name = Path(rel).name
-    in_test = "/src/test/" in f"/{rel}" or name.endswith(("Test.java", "Tests.java", "IT.java"))
+    in_test = is_test_path(rel)
     f = _File(rel=rel, lines=src.splitlines(), toks=toks, in_test=in_test, partial=error is not None)
     _header(f)
     _scan(f)
+    _signature_names(f)
     f.out.sort(key=lambda r: (r["start_line"], r["start_column"], r["rule_id"]))
     return f.out, error
 

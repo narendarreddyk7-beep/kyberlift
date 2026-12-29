@@ -22,13 +22,13 @@ import ast
 import platform
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-python-analyzer"
-ANALYZER_VERSION = "0.2.0"
+ANALYZER_VERSION = "0.3.0"
 
 IGNORED_DIRS = frozenset(
     {"node_modules", "vendor", "third_party", "site-packages", "venv", "env", "__pycache__", "build", "dist"}
@@ -113,6 +113,20 @@ SYMBOLS: dict[str, Rule] = {
     "ecdsa.SigningKey.from_string": Rule("py-ecdsa-sign", "ECDSA", SIGN, "key-import"),
     "ecdsa.VerifyingKey.from_pem": Rule("py-ecdsa-sign", "ECDSA", SIGN, "verify"),
     # pyOpenSSL: PKey().generate_key(TYPE_RSA, n) is matched through its constant argument.
+    "OpenSSL.SSL.Context": Rule(
+        "py-pyopenssl-context", "TLS key exchange (OpenSSL default groups)", TLS, "context-creation"
+    ),
+    "OpenSSL.crypto.load_privatekey": Rule(
+        "py-key-load", "Private key (algorithm set by the key)", UNKNOWN, "key-import"
+    ),
+    # cryptography: loading a key whose algorithm is decided by the key itself.
+    **{
+        f"cryptography.hazmat.primitives.serialization.load_{enc}_{kind}_key": Rule(
+            "py-key-load", f"{kind.capitalize()} key (algorithm set by the key)", UNKNOWN, "key-import"
+        )
+        for enc in ("pem", "der", "ssh")
+        for kind in ("private", "public")
+    },
     # ssl (standard library)
     "ssl.create_default_context": Rule(
         "py-tls-context", "TLS key exchange (OpenSSL default groups)", TLS, "context-creation"
@@ -458,11 +472,22 @@ def _visit_jwt(call: ast.Call, name: str, f: _File) -> None:
                    {"jwt_algorithm": alg})  # fmt: skip
 
 
+_TEST_DIRS = frozenset({"test", "tests"})
+
+
+def is_test_path(rel: str) -> bool:
+    """Test code by pytest's and unittest's conventions: the file name, or a test or tests folder."""
+    p = PurePosixPath(rel)
+    name = p.name
+    if name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py":
+        return True
+    return any(part in _TEST_DIRS for part in p.parts[:-1])
+
+
 def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None]:
     """Findings for one file, and a parse error message if the file does not parse."""
     f = _File(rel=rel, lines=src.splitlines())
-    name = Path(rel).name
-    f.in_test = name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+    f.in_test = is_test_path(rel)
     try:
         tree = ast.parse(src, filename=rel)
     except SyntaxError as exc:
