@@ -4,7 +4,7 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/status-pre--release%200.4.0-F2A65A?style=flat-square" alt="status: pre-release 0.4.0">
+<img src="https://img.shields.io/badge/status-pre--release%200.5.0-F2A65A?style=flat-square" alt="status: pre-release 0.5.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
 <img src="https://img.shields.io/badge/detection-measured%20on%20194%20labelled%20repos-6FE3C4?style=flat-square" alt="detection: measured on 194 labelled repositories, misses published">

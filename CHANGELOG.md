@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-29 (pre-release)
 
 ### Added
 - A GitHub Action (`uses: narendarreddyk7-beep/kyberlift@<tag>`): scans every push and pull

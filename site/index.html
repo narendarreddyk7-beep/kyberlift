@@ -227,6 +227,24 @@ docker run -d --name kyberlift -p 127.0.0.1:8000:8000 \
   ghcr.io/narendarreddyk7-beep/kyberlift:latest</pre>
       </div>
       <p class="muted read" style="margin-top:18px">Then open <code>http://127.0.0.1:8000</code>, sign in as <code>admin</code>, and register <code>/workspaces/project</code>, or the three-language example at <code>/app/examples/polyglot</code>. To build from source instead, see the <a href="https://github.com/narendarreddyk7-beep/kyberlift#quick-start">README</a>.</p>
+      <h3 style="margin-top:44px">Or on every pull request.</h3>
+      <p class="read">Add this workflow and Kyberlift checks each pull request against its base. It fails only when the change <em>adds</em> quantum-vulnerable cryptography, so existing RSA blocks no one, and shows what it found on the changed lines.</p>
+      <div class="cmd">
+        <button type="button" data-copy="action">Copy</button>
+<pre id="action"># .github/workflows/kyberlift.yml
+name: kyberlift
+on: [pull_request, push]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: narendarreddyk7-beep/kyberlift@v0.5.0</pre>
+      </div>
+      <p class="muted read" style="margin-top:18px">Inputs, outputs and examples: <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/github-action.md">docs/github-action.md</a>.</p>
     </section>
   </main>
 
