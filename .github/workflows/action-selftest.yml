@@ -38,7 +38,8 @@ jobs:
           jq -e '.version == "2.1.0" and (.runs[0].results | length) >= 9' "$SARIF"
           jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
                  | all(startswith("examples/polyglot/"))' "$SARIF"
-          grep -q "Kyberlift" "$GITHUB_STEP_SUMMARY"
+          # Each step has its own GITHUB_STEP_SUMMARY; the action keeps a copy of what it wrote.
+          grep -q "^### Kyberlift scan" "$RUNNER_TEMP/kyberlift/kyberlift-summary.md"
 
   gate-fails-when-it-should:
     runs-on: ubuntu-latest
