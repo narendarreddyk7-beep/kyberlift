@@ -6,7 +6,7 @@ first run, start with the quick start in the README. Deployment is covered in
 
 ## What the scanner detects
 
-`kyberlift scan <dir>` statically analyses Go source (nothing is built or executed) and reports:
+`kyberlift scan <dir>` statically analyses Go, Python and Java source (nothing is built or executed) and reports:
 
 | Area | Detected |
 |---|---|
@@ -96,6 +96,18 @@ make lint
 .venv/bin/kyberlift scan ./examples/go/classical-tls
 .venv/bin/kyberlift scan ./examples/go/classical-tls --format json --output findings.json
 ```
+
+Formats: `text` (default), `json`, `sarif` (SARIF 2.1.0 for GitHub code scanning and other tools;
+informational findings left out) and `markdown` (a short summary for a CI job page). Options for CI:
+
+| Option | Effect |
+|---|---|
+| `--skip-test-code` | Leave out findings in test files and test folders. |
+| `--baseline FILE` | Report only findings not in an earlier `--format json` result (compared by fingerprint, so moved lines are not new). |
+| `--fail-on LEVEL` | Exit 1 when a reported finding is at or above `critical`, `high`, `medium`, `unknown` (default), `low`; `never` always exits 0. |
+| `--link-base URL` | Markdown only: turn `path:line` into links under this URL. |
+
+The GitHub Action wraps these: [`github-action.md`](github-action.md).
 
 ### CBOM
 
@@ -327,7 +339,8 @@ handling, are in `docs/security/ai-assistant.md`.
 
 ### Exit codes and schemas
 
-Exit codes for `scan`: `0` nothing rated CRITICAL/HIGH/MEDIUM/UNKNOWN, `1` findings need attention
-(`--exit-zero` to suppress), `2` invalid usage or target, `3` scan could not complete.
+Exit codes for `scan`: `0` nothing reported at or above `--fail-on` (default: CRITICAL, HIGH, MEDIUM
+or UNKNOWN), `1` something is (`--exit-zero` or `--fail-on never` to suppress), `2` invalid usage or
+target, `3` scan could not complete. "Reported" is after `--skip-test-code` and `--baseline`.
 
 The JSON schema is in `docs/api/scan-result.schema.json`.

@@ -1,10 +1,13 @@
 """kyberlift command-line interface.
 
 Exit codes for ``kyberlift scan``:
-  0  scan completed; no finding rated CRITICAL, HIGH, MEDIUM or UNKNOWN
-  1  scan completed; at least one finding needs attention
+  0  scan completed; no reported finding at or above the --fail-on level (default: unknown,
+     that is CRITICAL, HIGH, MEDIUM or UNKNOWN)
+  1  scan completed; at least one reported finding is at or above that level
   2  invalid usage or scan target
   3  the scan could not be completed (analyzer or output failure)
+
+"Reported" means after --skip-test-code and --baseline have been applied.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from pydantic import ValidationError
 
 from kyberlift import __version__
 from kyberlift.cbom import build_inventory, to_cyclonedx, validation_errors
+from kyberlift.cli import formats
 from kyberlift.crypto_graph import build_graph
 from kyberlift.migration_planner import build_plan, render_plan_text
 from kyberlift.patch_engine import (
@@ -66,6 +70,17 @@ app = typer.Typer(
 class OutputFormat(StrEnum):
     text = "text"
     json = "json"
+    sarif = "sarif"
+    markdown = "markdown"
+
+
+class FailOn(StrEnum):
+    critical = "critical"
+    high = "high"
+    medium = "medium"
+    unknown = "unknown"
+    low = "low"
+    never = "never"
 
 
 def _version(value: bool) -> None:
@@ -95,7 +110,7 @@ def render_text(result: ScanResult) -> str:
     out = [
         f"Kyberlift scan  {result.root}",
         f"scan id {result.scan_id}   repository {result.repository_id}",
-        f"Go files scanned: {s.files_scanned}   skipped files: {s.files_skipped}   "
+        f"files scanned: {s.files_scanned}   skipped files: {s.files_skipped}   "
         f"skipped dirs: {s.dirs_skipped}   parse errors: {s.parse_errors}",
         "",
     ]
@@ -133,7 +148,7 @@ def render_text(result: ScanResult) -> str:
 
 @app.command()
 def scan(
-    path: Annotated[Path, typer.Argument(help="Directory containing Go source to scan.", show_default=False)],
+    path: Annotated[Path, typer.Argument(help="Directory with Go, Python or Java source to scan.", show_default=False)],
     output_format: Annotated[OutputFormat, typer.Option("--format", "-f", help="Output format.")] = OutputFormat.text,
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Write the report to this file instead of stdout.")
@@ -146,6 +161,19 @@ def scan(
     ] = 1_048_576,
     max_files: Annotated[int, typer.Option(min=1, help="Stop after this many source files.")] = 20_000,
     exit_zero: Annotated[bool, typer.Option("--exit-zero", help="Exit 0 even when findings need attention.")] = False,
+    fail_on: Annotated[
+        FailOn, typer.Option("--fail-on", help="Exit 1 when a reported finding is at or above this risk.")
+    ] = FailOn.unknown,
+    baseline: Annotated[
+        Path | None,
+        typer.Option(help="A previous 'scan -f json' result: report only findings that are not in it."),
+    ] = None,
+    skip_test_code: Annotated[
+        bool, typer.Option("--skip-test-code", help="Leave out findings in test files and test folders.")
+    ] = False,
+    link_base: Annotated[
+        str | None, typer.Option(help="Markdown only: URL that file paths are appended to, to make links.")
+    ] = None,
 ) -> None:
     """Scan a directory for cryptographic usage (static analysis only; nothing is executed)."""
     if output is not None and output.is_dir():
@@ -158,8 +186,23 @@ def scan(
         raise _fail(str(exc), EXIT_USAGE) from exc
     except AnalyzerError as exc:
         raise _fail(str(exc), EXIT_FAILURE) from exc
+    if skip_test_code:
+        result = formats.without_test_code(result)
+    if baseline is not None:
+        try:
+            result = formats.new_since(result, formats.load_baseline(baseline))
+        except formats.BaselineError as exc:
+            raise _fail(str(exc), EXIT_USAGE) from exc
 
-    rendered = result.model_dump_json(indent=2) + "\n" if output_format is OutputFormat.json else render_text(result)
+    if output_format is OutputFormat.json:
+        rendered = result.model_dump_json(indent=2) + "\n"
+    elif output_format is OutputFormat.sarif:
+        rendered = json.dumps(formats.to_sarif(result), indent=2) + "\n"
+    elif output_format is OutputFormat.markdown:
+        title = "Kyberlift: new findings" if baseline is not None else "Kyberlift scan"
+        rendered = formats.render_summary(result, title=title, link_base=link_base)
+    else:
+        rendered = render_text(result)
     if output is None:
         typer.echo(rendered, nl=False)
     else:
@@ -171,8 +214,11 @@ def scan(
             f"Wrote {result.stats.findings_total} finding(s) from {result.stats.files_scanned} file(s) to {output}",
             err=True,
         )
-    needs_attention = any(f.risk_level in ATTENTION for f in result.findings)
-    raise typer.Exit(EXIT_FINDINGS if needs_attention and not exit_zero else EXIT_OK)
+    if exit_zero or fail_on is FailOn.never:
+        raise typer.Exit(EXIT_OK)
+    gate = formats.at_or_above(RiskLevel(fail_on.value.upper()))
+    needs_attention = any(f.risk_level in gate for f in result.findings)
+    raise typer.Exit(EXIT_FINDINGS if needs_attention else EXIT_OK)
 
 
 @app.command()

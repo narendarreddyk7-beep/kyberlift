@@ -476,3 +476,20 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   defined, because the field is still not followed to its use. That is scored as a false alarm, and
   java-held-out precision falls from 0.83 to 0.77. The benchmark test allows such a false alarm only
   in the same file and under the same rule as a missed label.
+
+## ADR-032 — A GitHub Action that gates on new findings only
+* The Action is a composite action at the repository root, so `uses: owner/kyberlift@tag` installs
+  exactly that tag's source; there is no separate image or package to keep in step. It cannot be
+  listed on GitHub Marketplace from this repository, which has workflows; a thin wrapper repository
+  is the way to list it later.
+* It does not change the job's environment: Python is set up without touching `PATH`, and Go is set
+  up only when the runner has no Go 1.24 or later.
+* On a pull request it scans the head and the base commit and compares fingerprints, which ignore
+  line numbers. The default gate fails only on findings the change introduces, at `unknown` or
+  above, because a team with existing RSA cannot adopt a check that fails on every run. On other
+  events nothing is compared and the check only reports, unless `gate: all`.
+* Results go three ways, so private repositories without code scanning still see them: the job
+  summary, workflow-command annotations (GitHub shows at most 10 of each kind per step), and a SARIF
+  upload that may be refused without failing the check. The gate's failure comes after the upload.
+* All decisions are in `kyberlift.cli.ci`, tested like the rest of the package; `action.yml` only
+  passes inputs through environment variables, never by interpolating them into shell code.

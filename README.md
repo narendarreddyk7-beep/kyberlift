@@ -211,6 +211,28 @@ gives baseline ratings and tells you which facts are missing.
 
 Run `.venv/bin/kyberlift --help`, or any command with `--help`, for the full details.
 
+### On every pull request (GitHub Action)
+
+```yaml
+# .github/workflows/kyberlift.yml
+name: kyberlift
+on: [pull_request, push]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: narendarreddyk7-beep/kyberlift@v0.5.0
+```
+
+On a pull request it compares the change with its base and fails only when the change **adds**
+quantum-vulnerable or unresolved cryptography, so existing RSA does not block anyone. Findings
+appear in the job summary, as annotations on the changed lines, and in GitHub code scanning. Inputs,
+outputs and examples: [`docs/github-action.md`](docs/github-action.md).
+
 ### Run it with Docker
 
 ```bash
@@ -253,11 +275,13 @@ reported as passed unless it actually ran.
 | Document | What's in it |
 |---|---|
 | [`docs/user-guide.md`](docs/user-guide.md) | Every command and option, the HTTP API, accounts and roles, integrations |
+| [`docs/github-action.md`](docs/github-action.md) | Running Kyberlift on every pull request |
 | [`docs/deployment.md`](docs/deployment.md) | Running it on a laptop, in Docker, or on a shared server |
 | [`docs/architecture/overview.md`](docs/architecture/overview.md) | How the pieces fit together |
-| [`docs/architecture-decisions.md`](docs/architecture-decisions.md) | Why it is built this way (22 recorded decisions) |
+| [`docs/architecture-decisions.md`](docs/architecture-decisions.md) | Why it is built this way (32 recorded decisions) |
 | [`docs/security/security-review.md`](docs/security/security-review.md) | The project's own security review, including open problems |
 | [`docs/benchmark.md`](docs/benchmark.md) | Detection accuracy, with every miss listed |
+| [`docs/real-world-trial.md`](docs/real-world-trial.md) | Results on 14 well-known open-source projects |
 | [`docs/security/github-app.md`](docs/security/github-app.md) | Setting up GitHub pull requests |
 | [`docs/security/risk-model.md`](docs/security/risk-model.md) | Exactly how risk levels are calculated |
 | [`recipes/README.md`](recipes/README.md) | The migration recipes and their preconditions |

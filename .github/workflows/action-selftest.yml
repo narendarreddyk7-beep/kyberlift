@@ -1,0 +1,81 @@
+name: action self-test
+
+# Runs the GitHub Action in this repository (action.yml) the way users run it, on the bundled
+# polyglot example, and checks what it reports.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # SARIF upload, used on pull requests only
+    steps:
+      - uses: actions/checkout@v6
+      - id: kyberlift
+        uses: ./
+        with:
+          path: examples/polyglot
+          fail-on: never
+          # Upload only for pull requests, so the example's deliberate findings never become
+          # alerts on the default branch.
+          upload-sarif: ${{ github.event_name == 'pull_request' }}
+      - name: check what it reported
+        env:
+          FINDINGS: ${{ steps.kyberlift.outputs.findings }}
+          SARIF: ${{ steps.kyberlift.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+          test "$FINDINGS" -ge 9
+          jq -e '.version == "2.1.0" and (.runs[0].results | length) >= 9' "$SARIF"
+          jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
+                 | all(startswith("examples/polyglot/"))' "$SARIF"
+          grep -q "Kyberlift" "$GITHUB_STEP_SUMMARY"
+
+  gate-fails-when-it-should:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: kyberlift
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/polyglot
+          gate: all
+          fail-on: high
+          upload-sarif: "false"
+      - name: the gate failed, on the example's three HIGH findings
+        env:
+          OUTCOME: ${{ steps.kyberlift.outcome }}
+          FAILING: ${{ steps.kyberlift.outputs.failing-findings }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$FAILING" -ge 3
+
+  pull-request-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - id: kyberlift
+        uses: ./
+        continue-on-error: true # this job shows the default gate; it does not block the pull request
+        with:
+          path: examples/polyglot
+          upload-sarif: "false"
+      - name: what the default gate decided
+        env:
+          OUTCOME: ${{ steps.kyberlift.outcome }}
+          NEW: ${{ steps.kyberlift.outputs.new-findings }}
+          COMPARED: ${{ steps.kyberlift.outputs.compared-with-base }}
+        run: |
+          echo "compared with base: $COMPARED, new findings: $NEW, gate: $OUTCOME"
+          test "$COMPARED" = true

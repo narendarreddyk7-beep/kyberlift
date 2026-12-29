@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- A GitHub Action (`uses: narendarreddyk7-beep/kyberlift@<tag>`): scans every push and pull
+  request, fails a pull request only when it adds quantum-vulnerable or unresolved cryptography,
+  and shows findings in the job summary, as annotations on the changed lines and in GitHub code
+  scanning. See `docs/github-action.md`.
+- `kyberlift scan` formats `sarif` and `markdown`, and the options `--baseline` (only findings that
+  are new since an earlier scan), `--skip-test-code`, `--fail-on` and `--link-base`.
+
+### Fixed
+- `kyberlift scan --help` and the text report said "Go"; the scanner reads Go, Python and Java.
+
 ## 0.4.0 — 2026-12-29 (pre-release)
 
 Found by running 0.3.0 on 14 well-known open-source projects (`docs/real-world-trial.md`).

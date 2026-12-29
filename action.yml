@@ -1,0 +1,165 @@
+name: Kyberlift post-quantum crypto scan
+description: >-
+  Find quantum-vulnerable cryptography (RSA, elliptic curves, classical TLS key exchange) in Go,
+  Python and Java code, and fail pull requests that add new risky uses.
+author: Kyberlift
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  path:
+    description: Directory to scan, relative to the repository root.
+    default: "."
+  fail-on:
+    description: >-
+      Fail the check when a finding at or above this risk is introduced: critical, high, medium,
+      unknown, low or never. The default, unknown, fails on anything that needs a person to look,
+      including a new RSA or elliptic-curve key whose use cannot be determined.
+    default: unknown
+  gate:
+    description: >-
+      "new" judges only findings a pull request introduces (compared with its base commit); on
+      other events nothing is compared, so the check only reports. "all" judges every finding.
+    default: new
+  include-tests:
+    description: Also report findings in test files and test folders.
+    default: "false"
+  upload-sarif:
+    description: >-
+      Upload results to GitHub code scanning. Needs the security-events write permission; private
+      repositories need GitHub Code Security. A failed upload does not fail the check.
+    default: "true"
+
+outputs:
+  findings:
+    description: Findings in the scanned directory.
+    value: ${{ steps.evaluate.outputs.findings }}
+  new-findings:
+    description: Findings the pull request introduces (empty when nothing was compared).
+    value: ${{ steps.evaluate.outputs.new-findings }}
+  failing-findings:
+    description: Findings at or above fail-on that the gate judged.
+    value: ${{ steps.evaluate.outputs.failing-findings }}
+  sarif-file:
+    description: Path of the SARIF file.
+    value: ${{ steps.evaluate.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    # Neither the Python nor the Go set up here is put on the job's PATH, so steps after this
+    # action keep the versions the workflow chose.
+    - id: python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+        update-environment: false
+
+    - id: go
+      name: Look for Go 1.24 or later
+      shell: bash
+      run: |
+        v="$(go env GOVERSION 2>/dev/null || true)"
+        if [ -n "$v" ] && [ "$(printf '%s\ngo1.24\n' "$v" | sort -V | head -n1)" = "go1.24" ]; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "found=false" >> "$GITHUB_OUTPUT"
+        fi
+    # Only when the runner has no usable Go: then there was none on PATH to change.
+    - if: steps.go.outputs.found != 'true'
+      uses: actions/setup-go@v6
+      with:
+        go-version: stable
+        cache: false
+
+    - name: Install Kyberlift
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PYTHON: ${{ steps.python.outputs.python-path }}
+      run: |
+        set -euo pipefail
+        "$PYTHON" -m venv "$RUNNER_TEMP/kyberlift-venv"
+        "$RUNNER_TEMP/kyberlift-venv/bin/pip" install --quiet --disable-pip-version-check "$ACTION_PATH"
+        (cd "$ACTION_PATH/go/analyzer" && go build -trimpath -o "$RUNNER_TEMP/kyberlift-go-analyzer" .)
+        echo "KYBERLIFT_GO_ANALYZER=$RUNNER_TEMP/kyberlift-go-analyzer" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/kyberlift-venv/bin/kyberlift" --version
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        INCLUDE_TESTS: ${{ inputs.include-tests }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        kl="$RUNNER_TEMP/kyberlift-venv/bin/kyberlift"
+        out="$RUNNER_TEMP/kyberlift"
+        mkdir -p "$out"
+        flags=(-f json --exit-zero)
+        if [ "$INCLUDE_TESTS" != "true" ]; then flags+=(--skip-test-code); fi
+        repo="$(git -C "$SCAN_PATH" rev-parse --show-toplevel 2>/dev/null || true)"
+        "$kl" scan "$SCAN_PATH" "${flags[@]}" -o "$out/head.json"
+        if [ -n "$BASE_SHA" ] && [ -n "$repo" ]; then
+          rel="$(realpath --relative-to="$repo" "$SCAN_PATH")"
+          # Comparing is what makes the gate fair, so failing to fetch the base is an error rather
+          # than a silent pass.
+          git -C "$repo" fetch --quiet --no-tags --depth=1 origin "$BASE_SHA" || {
+            echo "::error title=Kyberlift::Could not fetch the pull request's base commit $BASE_SHA from origin, so new findings cannot be told apart. Check that actions/checkout ran with its default credentials."
+            exit 1
+          }
+          git -C "$repo" worktree add --quiet --detach "$RUNNER_TEMP/kyberlift-base" "$BASE_SHA"
+          if [ -d "$RUNNER_TEMP/kyberlift-base/$rel" ]; then
+            "$kl" scan "$RUNNER_TEMP/kyberlift-base/$rel" "${flags[@]}" -o "$out/base.json"
+          else
+            echo '{"tool": "kyberlift", "findings": []}' > "$out/base.json"
+          fi
+          git -C "$repo" worktree remove --force "$RUNNER_TEMP/kyberlift-base"
+        fi
+        prefix=""
+        if [ -n "$repo" ]; then
+          prefix="$(realpath --relative-to="$repo" "$SCAN_PATH")/"
+          if [ "$prefix" = "./" ]; then prefix=""; fi
+        fi
+        echo "root-prefix=$prefix" >> "$GITHUB_OUTPUT"
+
+    - name: Evaluate
+      id: evaluate
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        GATE: ${{ inputs.gate }}
+        ROOT_PREFIX: ${{ steps.scan.outputs.root-prefix }}
+        LINK_BASE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.pull_request.head.sha || github.sha }}/${{ steps.scan.outputs.root-prefix }}
+      run: |
+        # GitHub runs this with -e; the gate's exit code is read here, so the code scanning upload
+        # below still runs before the check fails.
+        set +e -uo pipefail
+        out="$RUNNER_TEMP/kyberlift"
+        args=(--head "$out/head.json" --out-dir "$out" --fail-on "$FAIL_ON" --gate "$GATE"
+              --link-base "$LINK_BASE" --root-prefix "$ROOT_PREFIX")
+        if [ -f "$out/base.json" ]; then args+=(--base "$out/base.json"); fi
+        "$RUNNER_TEMP/kyberlift-venv/bin/python" -m kyberlift.cli.ci "${args[@]}"
+        code=$?
+        if [ "$code" -ge 2 ]; then exit "$code"; fi
+        echo "gate-failed=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+    - name: Upload to code scanning
+      if: inputs.upload-sarif == 'true'
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.evaluate.outputs.sarif-file }}
+        category: kyberlift
+
+    - name: Gate
+      if: steps.evaluate.outputs.gate-failed == 'true'
+      shell: bash
+      env:
+        FAILING: ${{ steps.evaluate.outputs.failing-findings }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "Kyberlift: $FAILING finding(s) at or above '$FAIL_ON'. See the job summary."
+        exit 1
