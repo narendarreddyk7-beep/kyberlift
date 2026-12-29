@@ -41,6 +41,9 @@ outputs:
   failing-findings:
     description: Findings at or above fail-on that the gate judged.
     value: ${{ steps.evaluate.outputs.failing-findings }}
+  compared-with-base:
+    description: "true when a pull request's base commit was scanned and compared."
+    value: ${{ steps.evaluate.outputs.compared-with-base }}
   sarif-file:
     description: Path of the SARIF file.
     value: ${{ steps.evaluate.outputs.sarif-file }}

@@ -80,3 +80,5 @@ jobs:
         run: |
           echo "compared with base: $COMPARED, new findings: $NEW, gate: $OUTCOME"
           test "$COMPARED" = true
+          # A pull request that adds nothing the gate counts passes; one that does fails.
+          if [ "$NEW" = 0 ]; then test "$OUTCOME" = success; fi

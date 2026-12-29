@@ -62,6 +62,7 @@ listed, annotated or uploaded.
 | `findings` | Findings in the scanned directory. |
 | `new-findings` | Findings the pull request introduces; empty when nothing was compared. |
 | `failing-findings` | Findings at or above `fail-on` that the gate judged. |
+| `compared-with-base` | `true` when a pull request's base commit was scanned and compared. |
 | `sarif-file` | Path of the SARIF file, for your own upload or artifact step. |
 
 ## How "new" is decided
