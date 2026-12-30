@@ -104,3 +104,22 @@ def test_a_bad_baseline_is_a_usage_error(repo, tmp_path, content):
     r = CliRunner().invoke(app, ["scan", str(repo), "--baseline", str(base)])
     assert r.exit_code == 2
     assert "Baseline file" in r.output
+
+
+def test_text_report_lists_library_imports_once_per_library(repo):
+    for i in range(5):
+        (repo / "billing" / f"only_import_{i}.py").write_text("import cryptography.hazmat.primitives.asymmetric.rsa\n")
+    code, out = run(str(repo), "--exit-zero")
+    assert code == 0
+    assert "Crypto libraries imported with no use found (5 files, INFORMATIONAL):" in out
+    assert out.count("only_import_") == 3  # three examples, then "and 2 more"
+    assert "and 2 more" in out
+    _, js = run(str(repo), "-f", "json", "--exit-zero")
+    assert sum(f["source_evidence"]["rule_id"] == "py-import-only" for f in json.loads(js)["findings"]) == 5
+
+
+def test_sarif_rule_titles_say_what_was_found(repo):
+    _, out = run(str(repo), "-f", "sarif", "--exit-zero")
+    titles = {r["id"]: r["shortDescription"]["text"] for r in json.loads(out)["runs"][0]["tool"]["driver"]["rules"]}
+    assert titles["py-rsa-keygen"] == "An RSA key pair is generated (quantum-vulnerable)"
+    assert all(not t.startswith("Quantum-vulnerable or unresolved") for t in titles.values())

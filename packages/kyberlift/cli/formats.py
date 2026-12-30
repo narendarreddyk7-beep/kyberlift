@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from kyberlift import __version__
-from kyberlift.schema import Finding, RiskLevel, ScanResult
+from kyberlift.schema import Finding, QuantumRelevance, RiskLevel, ScanResult
 
 INFO_URI = "https://github.com/narendarreddyk7-beep/kyberlift"
 
@@ -32,6 +32,22 @@ _SARIF_LEVEL = {
     RiskLevel.LOW: "note",
     RiskLevel.INFORMATIONAL: "note",
 }
+
+
+IMPORT_ONLY_RULES = frozenset({"go-import-only", "py-import-only", "java-import-only"})
+
+
+def is_import_only(f: Finding) -> bool:
+    """A file imports a crypto library and nothing it does with it was recognised."""
+    return f.source_evidence.rule_id in IMPORT_ONLY_RULES
+
+
+def group_imports(findings: list[Finding]) -> list[tuple[str, list[str]]]:
+    """Import-only findings as (library, sorted files), most files first."""
+    by_library: dict[str, set[str]] = {}
+    for f in findings:
+        by_library.setdefault(f.library or "unknown library", set()).add(f.file_path)
+    return sorted(((lib, sorted(files)) for lib, files in by_library.items()), key=lambda x: (-len(x[1]), x[0]))
 
 
 def at_or_above(level: RiskLevel) -> set[RiskLevel]:
@@ -89,6 +105,22 @@ def _message(f: Finding) -> str:
     )
 
 
+_RELEVANCE_SUFFIX = {
+    QuantumRelevance.QUANTUM_VULNERABLE: "quantum-vulnerable",
+    QuantumRelevance.HYBRID_POST_QUANTUM: "hybrid post-quantum",
+    QuantumRelevance.POST_QUANTUM: "post-quantum",
+    QuantumRelevance.CONTEXT_DEPENDENT: "depends on runtime",
+    QuantumRelevance.NOT_DETERMINED: "review needed",
+}
+
+
+def _rule_title(f: Finding) -> str:
+    """What code scanning shows as the alert title: the rule's own one-line explanation."""
+    text = f.explanation.strip().rstrip(".")
+    suffix = _RELEVANCE_SUFFIX.get(f.quantum_relevance)
+    return f"{text} ({suffix})" if suffix else text
+
+
 def to_sarif(result: ScanResult, *, include_informational: bool = False, uri_prefix: str = "") -> dict[str, Any]:
     """SARIF 2.1.0, as GitHub code scanning reads it.
 
@@ -106,7 +138,7 @@ def to_sarif(result: ScanResult, *, include_informational: bool = False, uri_pre
             rules[rule_id] = {
                 "id": rule_id,
                 "name": rule_id,
-                "shortDescription": {"text": f"Quantum-vulnerable or unresolved cryptography ({rule_id})"},
+                "shortDescription": {"text": _rule_title(f)},
                 "fullDescription": {"text": f.risk_rationale},
                 "help": {"text": f.recommended_next_step},
                 "helpUri": f"{INFO_URI}/blob/main/docs/user-guide.md",
@@ -187,9 +219,10 @@ def render_summary(result: ScanResult, *, title: str = "Kyberlift scan", link_ba
             out.append(f"| {f.risk_level.value} | {_cell(f.algorithm)} | {where} | {_cell(f.recommended_next_step)} |")
         if len(ordered) > limit:
             out.append(f"\n{len(ordered) - limit} more not shown; the full list is in the scan artifacts.")
-    info = s.findings_by_risk.get(RiskLevel.INFORMATIONAL.value, 0)
-    if info:
-        out.append(f"\n{info} informational finding(s) (crypto libraries imported) are not listed.")
+    imports = [f for f in result.findings if is_import_only(f)]
+    if imports:
+        libs = ", ".join(f"{lib} ({len(files)})" for lib, files in group_imports(imports)[:5])
+        out.append(f"\n{len(imports)} file(s) import a crypto library with no use found, not listed: {libs}.")
     if s.truncated:
         out.append("\n**Warning:** the file limit was reached, so this scan is incomplete.")
     out += ["", f"<sub>Kyberlift {__version__}. {result.coverage_notice}</sub>", ""]

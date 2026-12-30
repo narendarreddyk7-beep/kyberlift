@@ -5,6 +5,9 @@ import type { Finding } from "../types";
 import { Empty, Load, Page, Tag, Td, Th, useApi, pretty } from "../ui";
 
 const RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, UNKNOWN: 3, LOW: 4, INFORMATIONAL: 5 };
+// A file that imports a crypto library and does nothing recognised with it: hidden unless asked for.
+const IMPORT_ONLY = new Set(["go-import-only", "py-import-only", "java-import-only"]);
+const isImportOnly = (f: Finding) => IMPORT_ONLY.has(f.source_evidence.rule_id);
 type Key = "algorithm" | "cryptographic_purpose" | "file_path" | "risk_level" | "confidence" | "migration_status";
 // Risk comes first: it is what a reader scans for, and it must stay visible on a laptop screen.
 const COLUMNS: [Key, string][] = [
@@ -36,18 +39,20 @@ export function FindingsTable({ items }: { items: Finding[] }) {
   const [purpose, setPurpose] = useState("");
   const [status, setStatus] = useState("");
   const [language, setLanguage] = useState("");
+  const [showImports, setShowImports] = useState(false);
+  const imports = useMemo(() => items.filter(isImportOnly).length, [items]);
   const [sort, setSort] = useState<{ key: Key; asc: boolean }>({ key: "risk_level", asc: true });
   const uniq = (f: (x: Finding) => string) => [...new Set(items.map(f))].sort();
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const out = items.filter((f) =>
+    const out = items.filter((f) => (showImports || !isImportOnly(f)) &&
       (!risk || f.risk_level === risk) && (!purpose || f.cryptographic_purpose === purpose) &&
       (!status || f.migration_status === status) && (!language || f.language === language) &&
       (!needle || [f.algorithm, f.file_path, f.library, f.source_evidence.symbol, f.finding_id, f.repository_name ?? ""].some((v) => v.toLowerCase().includes(needle))));
     const value = (f: Finding) => (sort.key === "risk_level" ? String(RANK[f.risk_level]) : String(f[sort.key]));
     return out.sort((a, b) => value(a).localeCompare(value(b), undefined, { numeric: true }) * (sort.asc ? 1 : -1) || a.file_path.localeCompare(b.file_path) || a.start_line - b.start_line);
-  }, [items, q, risk, purpose, status, language, sort]);
+  }, [items, q, risk, purpose, status, language, sort, showImports]);
 
   return (
     <>
@@ -61,7 +66,15 @@ export function FindingsTable({ items }: { items: Finding[] }) {
         <Select label="Status" value={status} onChange={setStatus} options={uniq((f) => f.migration_status)} />
         <Select label="Language" value={language} onChange={setLanguage} options={uniq((f) => f.language)} />
       </div>
-      <p className="mb-2 text-sm text-muted" aria-live="polite">Showing {rows.length} of {items.length} findings</p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+        <p aria-live="polite">Showing {rows.length} of {items.length} findings</p>
+        {imports > 0 && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={showImports} onChange={(e) => setShowImports(e.target.checked)} />
+            Show {imports} library import{imports === 1 ? "" : "s"} with no use found
+          </label>
+        )}
+      </div>
       {rows.length === 0 ? <Empty title="No finding matches these filters.">Clear a filter to see more.</Empty> : (
         <div className="overflow-x-auto rounded-md border border-line bg-panel">
           <table>

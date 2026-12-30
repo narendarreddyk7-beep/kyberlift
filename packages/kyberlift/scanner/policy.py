@@ -268,6 +268,17 @@ _STATIC["go-tls-cipher-suite"] = Classification(
     "another TLS 1.2 suite. No automated recipe; expert review required.",
     MigrationStatus.NEEDS_CONTEXT,
 )
+_STATIC["go-tls-cipher-suite-table"] = Classification(
+    QV,
+    RiskLevel.LOW,
+    "The table lists TLS 1.2 cipher suites, whose key exchange is classical, but a lookup table is what "
+    "can be configured, not what is. The exposure is wherever a configuration picks suites from it, and "
+    "Kyberlift reports that place separately when it can see it.",
+    "A map lists TLS 1.0-1.2 cipher suites by name (or names by suite), so that a configuration can choose among them.",
+    "Find where the configured suite names are read and what the default is. Prefer TLS 1.3, where hybrid "
+    "post-quantum key exchange (X25519MLKEM768) exists; keep TLS 1.2 suites only for peers that need them.",
+    MigrationStatus.NEEDS_CONTEXT,
+)
 _STATIC["go-circl-mlkem"] = Classification(
     QuantumRelevance.POST_QUANTUM,
     RiskLevel.INFORMATIONAL,

@@ -86,6 +86,22 @@ describe("findings table", () => {
     await userEvent.type(screen.getByRole("searchbox"), "zzz");
     expect(screen.getByText("No finding matches these filters.")).toBeInTheDocument();
   });
+  it("hides library imports with no use found until asked", async () => {
+    const base = finding({}).source_evidence;
+    const withImports = [
+      ...items,
+      finding({ finding_id: "KLF-i1", risk_level: "INFORMATIONAL", source_evidence: { ...base, rule_id: "java-import-only" } }),
+      finding({ finding_id: "KLF-i2", risk_level: "INFORMATIONAL", source_evidence: { ...base, rule_id: "py-import-only" } }),
+      finding({ finding_id: "KLF-pq", risk_level: "INFORMATIONAL", source_evidence: { ...base, rule_id: "go-circl-mlkem" } }),
+    ];
+    render(<MemoryRouter><FindingsTable items={withImports} /></MemoryRouter>);
+    expect(ids()).not.toContain("KLF-i1");
+    expect(ids()).toContain("KLF-pq"); // informational, but not just an import
+    expect(screen.getByText("Showing 4 of 6 findings")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Show 2 library imports with no use found"));
+    expect(ids()).toEqual(expect.arrayContaining(["KLF-i1", "KLF-i2"]));
+    expect(screen.getByText("Showing 6 of 6 findings")).toBeInTheDocument();
+  });
 });
 
 describe("migration preview", () => {

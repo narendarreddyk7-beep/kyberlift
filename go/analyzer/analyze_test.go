@@ -35,6 +35,27 @@ var _ rsa.PublicKey`, "go-import-only"},
 		{"wrong package same symbol", `package p
 import rsa "example.test/notcrypto/rsa"
 func f() { rsa.SignPSS() }`, ""},
+		{"a map of cipher suites is one lookup table", `package p
+import "crypto/tls"
+var suites = map[string]uint16{
+	"a": tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	"b": tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	"c": tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+	"d": tls.TLS_AES_128_GCM_SHA256,
+}`, "go-tls-cipher-suite-table"},
+		{"a reverse map of cipher suites is one lookup table", `package p
+import "crypto/tls"
+var names = map[uint16]string{
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256: "a",
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256: "b",
+	tls.TLS_RSA_WITH_AES_128_GCM_SHA256: "c",
+}`, "go-tls-cipher-suite-table"},
+		{"a map with two suites is reported entry by entry", `package p
+import "crypto/tls"
+var suites = map[string]uint16{"a": tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, "b": tls.TLS_RSA_WITH_AES_128_GCM_SHA256}`, "go-tls-cipher-suite,go-tls-cipher-suite"},
+		{"a slice of suites is a preference list, entry by entry", `package p
+import "crypto/tls"
+var prefs = []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_128_GCM_SHA256}`, "go-tls-cipher-suite,go-tls-cipher-suite,go-tls-cipher-suite"},
 		{"PKCS #1 key parsing is RSA", `package p
 import "crypto/x509"
 func f(b []byte) { x509.ParsePKCS1PrivateKey(b) }`, "go-x509-parse-key"},

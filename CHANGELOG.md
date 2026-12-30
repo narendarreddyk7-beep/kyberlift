@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Less noise. A file that imports a crypto library and does nothing recognised with it is now one
+  line per library in the text report and the Markdown summary, and hidden on the dashboard until
+  "Show library imports" is ticked; the JSON output still lists every file. On jjwt the text
+  report goes from 1,222 such entries to nine lines.
+- A Go map of three or more TLS 1.2 cipher suites (a name lookup table) is one LOW finding,
+  `go-tls-cipher-suite-table`, instead of a HIGH finding per entry: a table of what can be
+  configured is not a configured preference. Slices keep a finding per entry. In the real-world
+  trial projects this removes 46 HIGH findings from Traefik and 24 from smallstep certificates;
+  Caddy's real default list is unchanged.
+- Code scanning alerts are titled with what was found ("An RSA key pair is generated
+  (quantum-vulnerable)") instead of a generic rule name.
+
+### Added
+- A test recomputes every detection number in the README and on the website from the benchmark,
+  so a published figure cannot go stale.
+
 ## 0.5.0 — 2026-12-29 (pre-release)
 
 ### Added

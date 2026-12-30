@@ -688,6 +688,9 @@ func (c *fileCtx) runsAfter(a, b ast.Stmt) bool {
 }
 
 func (c *fileCtx) visitCompositeLit(lit *ast.CompositeLit) {
+	if c.visitSuiteTable(lit) {
+		return
+	}
 	if lit.Type != nil && c.isSSHConfig(lit.Type) {
 		c.visitSSHConfig(lit)
 		return
@@ -1113,6 +1116,59 @@ func tls12Suite(name string) (kex, auth string, ok bool) {
 		return "RSA key transport", "RSA", true
 	}
 	return "", "", false
+}
+
+// minSuiteTable is how many cipher suites a map needs to count as a lookup table.
+const minSuiteTable = 3
+
+// visitSuiteTable reports a map literal that maps names to TLS 1.2 cipher suites, or suites to
+// names, once, as a table of what can be configured. Its entries are not reported one by one: a
+// lookup table is not a configured preference. A slice of suites is a preference list and keeps a
+// finding per entry.
+func (c *fileCtx) visitSuiteTable(lit *ast.CompositeLit) bool {
+	if _, ok := lit.Type.(*ast.MapType); !ok {
+		return false
+	}
+	var suites []*ast.SelectorExpr
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		for _, e := range []ast.Expr{kv.Key, kv.Value} {
+			if sel, ok := e.(*ast.SelectorExpr); ok {
+				if pkg, ok := c.pkgOf(sel.X); ok && pkg == "crypto/tls" {
+					if _, _, ok := tls12Suite(sel.Sel.Name); ok {
+						suites = append(suites, sel)
+					}
+				}
+			}
+		}
+	}
+	if len(suites) < minSuiteTable {
+		return false
+	}
+	names := make([]string, 0, len(suites))
+	for _, sel := range suites {
+		c.handled[sel] = true
+		names = append(names, sel.Sel.Name)
+	}
+	start, end := c.fset.Position(lit.Pos()), c.fset.Position(lit.Lbrace)
+	c.hitPath["crypto/tls"] = true
+	c.out = append(c.out, Finding{
+		RuleID: "go-tls-cipher-suite-table", FilePath: c.rel,
+		StartLine: start.Line, EndLine: end.Line, StartColumn: start.Column,
+		Algorithm: fmt.Sprintf("TLS 1.2 cipher suite table (%d suites)", len(suites)),
+		Purpose:   PurposeTLSConfiguration, Library: "crypto/tls",
+		Symbol: "crypto/tls cipher suites", Operation: "cipher-suite-lookup-table",
+		DetectionKind: KindAPIReference, EvidenceType: "AST_COMPOSITE_LITERAL",
+		Snippet: c.snippet(start.Line, end.Line), Confidence: "MEDIUM",
+		Attributes: map[string]any{"cipher_suites": names, "entries": len(lit.Elts)},
+		Assumptions: []string{
+			"A map from names to cipher suites, or back, lists what can be configured; which suites are enabled is decided where the map is used.",
+		},
+	})
+	return true
 }
 
 func (c *fileCtx) emitCipherSuite(sel *ast.SelectorExpr, kex, auth string) {

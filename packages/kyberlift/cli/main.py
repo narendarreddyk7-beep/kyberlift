@@ -116,7 +116,13 @@ def render_text(result: ScanResult) -> str:
     ]
     if not result.findings:
         out.append("No supported cryptographic patterns were detected.")
-    ordered = sorted(result.findings, key=lambda f: (_ORDER.index(f.risk_level), f.file_path, f.start_line))
+    # A file that only imports a crypto library is listed once per library, not once per file; the
+    # JSON output keeps every one.
+    imports = [f for f in result.findings if formats.is_import_only(f)]
+    ordered = sorted(
+        (f for f in result.findings if not formats.is_import_only(f)),
+        key=lambda f: (_ORDER.index(f.risk_level), f.file_path, f.start_line),
+    )
     for f in ordered:
         ev = f.source_evidence
         out.append(f"[{f.risk_level.value}] {f.algorithm}  ({f.cryptographic_purpose.value})")
@@ -133,6 +139,12 @@ def render_text(result: ScanResult) -> str:
         for a in ev.assumptions:
             out.append(f"  assumption {a}")
         out.append(f"  next step  {f.recommended_next_step}")
+        out.append("")
+    if imports:
+        out.append(f"Crypto libraries imported with no use found ({len(imports)} files, INFORMATIONAL):")
+        for library, files in formats.group_imports(imports):
+            shown = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+            out.append(f"  {library}: {len(files)} file(s), e.g. {shown}")
         out.append("")
     if result.findings:
         out.append("Summary by risk: " + ", ".join(f"{k}={v}" for k, v in s.findings_by_risk.items()))
