@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: narendarreddyk7-beep/kyberlift@v0.5.0
+      - uses: narendarreddyk7-beep/kyberlift@v0.6.0
 ```
 
 Pin a release tag, or a full commit SHA for the strictest supply-chain policy. Linux runners only.
@@ -77,7 +77,7 @@ does not make a finding new; changing the statement, or moving it to another fil
 Report only, never fail:
 
 ```yaml
-      - uses: narendarreddyk7-beep/kyberlift@v0.5.0
+      - uses: narendarreddyk7-beep/kyberlift@v0.6.0
         with:
           fail-on: never
 ```
@@ -85,7 +85,7 @@ Report only, never fail:
 A monorepo service, failing only on HIGH findings:
 
 ```yaml
-      - uses: narendarreddyk7-beep/kyberlift@v0.5.0
+      - uses: narendarreddyk7-beep/kyberlift@v0.6.0
         with:
           path: services/payments
           fail-on: high

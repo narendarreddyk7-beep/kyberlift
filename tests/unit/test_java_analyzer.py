@@ -368,3 +368,102 @@ def test_a_name_reported_where_a_constant_is_used_is_not_reported_again_at_the_c
         "  Signature s() throws Exception { return Signature.getInstance(ALG); }\n}\n"
     )
     assert [(f["start_line"], f["rule_id"]) for f in analyze_source("A.java", src)[0]] == [(5, "java-rsa-sign")]
+
+
+# ---- detection-improvement phase: fields, nested constants, BC names, OkHttp, SSLSocketFactory, Nimbus ----
+
+KPG = "import java.security.KeyPairGenerator;"
+SIG = "import java.security.Signature;"
+SSL = "import javax.net.ssl.SSLParameters;"
+
+
+def found(src: str) -> list[str]:
+    return [r for r in rules(src) if r != "java-import-only"]
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        (
+            f'package p;\n{SIG}\nclass A {{\n private final String alg = "SHA512withRSA";\n'
+            " Signature f() throws Exception { return Signature.getInstance(this.alg); }\n}\n",
+            ["java-rsa-sign"],
+        ),
+        (
+            f'package p;\n{KPG}\nclass A {{\n static class Config {{ static final String KEYS = "EC"; }}\n'
+            " Object f() throws Exception { return KeyPairGenerator.getInstance(Config.KEYS); }\n}\n",
+            ["java-ec-key"],
+        ),
+        (cls(SIG, 'Signature.getInstance("SHA256withPLAIN-ECDSA", "BC");'), ["java-ecdsa-sign"]),
+        (cls(SIG, 'Signature.getInstance("SHA256withECDDSA");'), ["java-ecdsa-sign"]),
+        (
+            cls("import javax.crypto.KeyAgreement;", 'KeyAgreement.getInstance("ECDHWITHSHA256KDF", "BC");'),
+            ["java-key-agreement"],
+        ),  # fmt: skip
+        (cls(KPG, 'KeyPairGenerator.getInstance("ECMQV", "BC");'), ["java-ec-key"]),
+        (
+            f'package p;\n{SSL}\nclass A {{\n private static final String[] G = {{"secp384r1", "x25519"}};\n'
+            " void f(SSLParameters p) { p.setNamedGroups(G); }\n}\n",
+            ["java-tls-named-groups"],
+        ),
+        (
+            f'package p;\n{SSL}\nclass A {{\n static final String[] G = new String[] {{"X25519MLKEM768"}};\n'
+            " void f(SSLParameters p) { p.setNamedGroups(G); }\n}\n",
+            ["java-tls-named-groups"],
+        ),
+        (cls("import com.nimbusds.jose.crypto.RSASSASigner;", "new RSASSASigner(dyn);"), ["java-jwt-sign"]),
+        (cls("import com.nimbusds.jose.crypto.*;", "new ECDSAVerifier(dyn);"), ["java-jwt-sign"]),
+        (cls("import com.nimbusds.jose.crypto.RSAEncrypter;", "new RSAEncrypter(dyn);"), ["java-rsa-encrypt"]),
+        (cls("import okhttp3.OkHttpClient;", "new OkHttpClient();"), ["java-tls-context"]),
+        (cls("import okhttp3.OkHttpClient;", "new OkHttpClient.Builder().build();"), ["java-tls-context"]),
+        (cls("import javax.net.ssl.SSLSocketFactory;", "SSLSocketFactory.getDefault();"), ["java-tls-context"]),
+    ],
+)
+def test_detection_phase_patterns_are_found(src, want):
+    assert found(src) == want
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        # A constant of a class declared in another file is not followed.
+        cls(KPG, "KeyPairGenerator.getInstance(Other.KEYS);"),
+        cls(SIG, 'Signature.getInstance("SHA256withHMAC");'),
+        cls(SIG, 'Signature.getInstance("SHA256withSM2");'),
+        f'package p;\n{SSL}\nclass A {{\n static String[] G = {{"x25519"}};\n void r() {{ G = load(); }}\n'
+        " void f(SSLParameters p) { p.setNamedGroups(G); }\n}\n",
+        f'package p;\n{SSL}\nclass A {{\n static final String[] G = {{X, "x25519"}};\n'
+        " void f(SSLParameters p) { p.setNamedGroups(G); }\n}\n",
+        cls("import com.nimbusds.jose.crypto.MACSigner;", "new MACSigner(dyn);"),
+        cls("import com.nimbusds.jose.crypto.RSASSASigner;", "RSASSASigner s = null;"),
+        cls("import okhttp3.OkHttpClient;", "OkHttpClient c = null;"),
+        "package p;\nclass OkHttpClient {}\nclass A { void f() { new OkHttpClient(); } }\n",
+        "package p;\nclass SSLSocketFactory { static Object getDefault() { return null; } }\n"
+        "class A { void f() { SSLSocketFactory.getDefault(); } }\n",
+    ],
+)
+def test_detection_phase_lookalikes_stay_unreported(src):
+    assert found(src) in ([], ["java-jca-unresolved"])
+
+
+def test_unresolvable_fields_stay_unresolved_rather_than_guessed():
+    src = (
+        f'package p;\n{SIG}\nclass A {{\n private String alg = "SHA512withRSA";\n void set(String a) {{ this.alg = a; }}\n'
+        " Signature f() throws Exception { return Signature.getInstance(this.alg); }\n}\n"
+    )
+    # The call is unresolved; the name written at the field is still reported, as a MEDIUM literal reference.
+    by_rule = {f["rule_id"]: f for f in analyze_source("A.java", src)[0]}
+    assert set(by_rule) == {"java-jca-unresolved", "java-rsa-sign"}
+    assert by_rule["java-rsa-sign"]["start_line"] == 4
+    assert by_rule["java-rsa-sign"]["confidence"] == "MEDIUM"
+
+
+def test_named_groups_from_a_constant_say_where_the_names_come_from():
+    src = (
+        f'package p;\n{SSL}\nclass A {{\n private static final String[] GROUPS = {{"secp384r1"}};\n'
+        " void f(SSLParameters p) { p.setNamedGroups(GROUPS); }\n}\n"
+    )
+    (finding,) = analyze_source("A.java", src)[0]
+    assert finding["attributes"]["named_groups"] == ["secp384r1"]
+    assert finding["attributes"]["named_groups_constant"] == "GROUPS"
+    assert finding["start_line"] == 5

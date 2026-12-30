@@ -179,17 +179,17 @@
     <section id="measured" aria-labelledby="measured-h">
       <div class="read">
         <h2 id="measured-h">Measured, including what it misses.</h2>
-        <p class="muted">Each language is scored on a held-out set: small repositories written to defeat the scanner, scored once and never tuned against. These are lower bounds, not the score on ordinary code. Every miss is listed in <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/benchmark.md">the benchmark</a>.</p>
+        <p class="muted">Each language is scored on a held-out set: small repositories written after the latest detection changes, scored once and never tuned against. They mix hard cases, ordinary code and negatives, and were written by the same project as the scanner, so treat them as an indication, not an independent result. Every miss is listed in <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/benchmark.md">the benchmark</a>.</p>
       </div>
       <table>
         <thead><tr><th scope="col">Language</th><th scope="col">What Kyberlift does</th><th scope="col">Precision</th><th scope="col">Recall</th></tr></thead>
         <tbody>
-          <tr><td>Go</td><td><span class="fix">Finds and fixes</span>: two recipes, verified patches, pull requests</td><td class="num">0.86</td><td class="num">0.38</td></tr>
-          <tr><td>Python</td><td><span class="nofix">Finds only</span>: <code>cryptography</code>, PyCryptodome, PyJWT, paramiko, <code>ssl</code> and more</td><td class="num">1.00</td><td class="num">0.69</td></tr>
-          <tr><td>Java</td><td><span class="nofix">Finds only</span>: JCA, TLS settings, JWT libraries, Bouncy Castle</td><td class="num">0.77</td><td class="num">0.59</td></tr>
+          <tr><td>Go</td><td><span class="fix">Finds and fixes</span>: two recipes, verified patches, pull requests</td><td class="num">1.00</td><td class="num">0.78</td></tr>
+          <tr><td>Python</td><td><span class="nofix">Finds only</span>: <code>cryptography</code>, PyCryptodome, PyJWT, paramiko, <code>ssl</code> and more</td><td class="num">1.00</td><td class="num">0.91</td></tr>
+          <tr><td>Java</td><td><span class="nofix">Finds only</span>: JCA, TLS settings, JWT libraries, Bouncy Castle</td><td class="num">0.84</td><td class="num">0.80</td></tr>
         </tbody>
       </table>
-      <p class="muted" style="margin-top:14px;font-size:15px">Every false alarm so far points at a line that does contain cryptography, reported less precisely than a reviewer would. Figures as of version 0.4.0.</p>
+      <p class="muted" style="margin-top:14px;font-size:15px">Every false alarm so far points at a line that does contain cryptography, reported less precisely than a reviewer would. Figures as of version 0.6.0.</p>
     </section>
 
     <section aria-labelledby="rules-h">
@@ -242,7 +242,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: narendarreddyk7-beep/kyberlift@v0.5.0</pre>
+      - uses: narendarreddyk7-beep/kyberlift@v0.6.0</pre>
       </div>
       <p class="muted read" style="margin-top:18px">Inputs, outputs and examples: <a href="https://github.com/narendarreddyk7-beep/kyberlift/blob/main/docs/github-action.md">docs/github-action.md</a>.</p>
     </section>

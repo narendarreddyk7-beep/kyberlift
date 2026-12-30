@@ -56,6 +56,57 @@ var suites = map[string]uint16{"a": tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, "
 		{"a slice of suites is a preference list, entry by entry", `package p
 import "crypto/tls"
 var prefs = []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_128_GCM_SHA256}`, "go-tls-cipher-suite,go-tls-cipher-suite,go-tls-cipher-suite"},
+		// Group lists built with append.
+		{"group list built by append is resolved", `package p
+import "crypto/tls"
+func f() *tls.Config {
+	var groups []tls.CurveID
+	groups = append(groups, tls.X25519, tls.CurveP256)
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-explicit-classical-groups"},
+		{"group list built from a literal and an append of the hybrid group", `package p
+import "crypto/tls"
+func f() *tls.Config {
+	groups := []tls.CurveID{tls.X25519}
+	groups = append(groups, tls.X25519MLKEM768)
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-explicit-pq-groups"},
+		{"group list appended with an unknown slice stays unresolved", `package p
+import "crypto/tls"
+func f(extra []tls.CurveID) *tls.Config {
+	var groups []tls.CurveID
+	groups = append(groups, extra...)
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-unresolved-groups"},
+		{"group list reassigned from a call stays unresolved", `package p
+import "crypto/tls"
+func load() []tls.CurveID { return nil }
+func f() *tls.Config {
+	var groups []tls.CurveID
+	groups = append(groups, tls.X25519)
+	groups = load()
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-unresolved-groups"},
+		{"local group list literal is resolved", `package p
+import "crypto/tls"
+func f() *tls.Config {
+	groups := []tls.CurveID{tls.CurveP384}
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-explicit-classical-groups"},
+		{"empty local group list never appended is the default list", `package p
+import "crypto/tls"
+func f() *tls.Config {
+	var groups []tls.CurveID
+	return &tls.Config{CurvePreferences: groups}
+}`, "go-tls-default-groups"},
+		{"append after the config is built does not count", `package p
+import "crypto/tls"
+func f() *tls.Config {
+	groups := []tls.CurveID{tls.X25519MLKEM768}
+	cfg := &tls.Config{CurvePreferences: groups}
+	groups = append(groups, tls.CurveP256)
+	return cfg
+}`, "go-tls-explicit-pq-groups"},
 		{"PKCS #1 key parsing is RSA", `package p
 import "crypto/x509"
 func f(b []byte) { x509.ParsePKCS1PrivateKey(b) }`, "go-x509-parse-key"},
@@ -248,9 +299,79 @@ func f(v any) { if k, ok := v.(*ecdsa.PrivateKey); ok { k.Sign(nil, nil, nil) } 
 import ("crypto"; "crypto/rsa")
 var _ *rsa.PrivateKey
 func f(v any) { s := v.(crypto.Signer); s.Sign(nil, nil, nil) }`, "go-import-only"},
-		{"type switch is not resolved", `package p
+		{"type switch narrows the key type in its case", `package p
 import "crypto/rsa"
-func f(v any) { switch k := v.(type) { case *rsa.PrivateKey: k.Sign(nil, nil, nil) } }`, "go-import-only"},
+func f(v any) { switch k := v.(type) { case *rsa.PrivateKey: k.Sign(nil, nil, nil) } }`, "go-rsa-sign"},
+		// Type switches: only a case naming exactly one key type narrows the variable.
+		{"type switch case with two types does not narrow", `package p
+import ("crypto/rsa"; "crypto/ecdsa")
+func f(v any) { switch k := v.(type) { case *rsa.PrivateKey, *ecdsa.PrivateKey: _ = k } }`, "go-import-only,go-import-only"},
+		{"type switch narrowing stays in its own case", `package p
+import "crypto/rsa"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+func f(v any) { switch k := v.(type) { case *rsa.PrivateKey: _ = k; case other: k.Sign(nil, nil, nil) } }`, "go-import-only"},
+		// Generics.
+		{"field of a generic struct instantiated with a key type", `package p
+import ("crypto"; "crypto/ecdsa")
+type Holder[T any] struct{ Key T }
+func f(h Holder[*ecdsa.PrivateKey]) { h.Key.Sign(nil, nil, crypto.SHA256) }`, "go-ecdsa-sign"},
+		{"generic struct built with a key type", `package p
+import ("crypto"; "crypto/rsa")
+type Pair[A, B any] struct{ First A; Second B }
+func f(k *rsa.PrivateKey) { p := Pair[string, *rsa.PrivateKey]{Second: k}; p.Second.Sign(nil, nil, crypto.SHA256) }`, "go-rsa-sign"},
+		{"generic struct instantiated with something else", `package p
+import "crypto/rsa"
+type signer struct{}
+func (signer) Sign(a, b, c any) {}
+type Holder[T any] struct{ Key T }
+var _ rsa.PublicKey
+func f(h Holder[signer]) { h.Key.Sign(nil, nil, nil) }`, "go-import-only"},
+		// Closures.
+		{"closure returning a key", `package p
+import ("crypto"; "crypto/ed25519")
+func f(seed []byte) { key := func() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(seed) }; key().Sign(nil, nil, crypto.Hash(0)) }`, "go-ed25519-keygen,go-ed25519-sign"},
+		{"closure returning something else", `package p
+import "crypto/ed25519"
+type other struct{}
+func (other) Sign(a, b, c any) {}
+var _ ed25519.PublicKey
+func f() { mk := func() other { return other{} }; mk().Sign(nil, nil, nil) }`, "go-import-only"},
+		// Interfaces.
+		{"interface method declared to return a key", `package p
+import ("crypto"; "crypto/rsa")
+type Keys interface{ Signing() *rsa.PrivateKey }
+func f(k Keys) { k.Signing().Sign(nil, nil, crypto.SHA256) }`, "go-rsa-sign"},
+		{"interface method returning crypto.Signer stays unresolved", `package p
+import ("crypto"; "crypto/rsa")
+type Keys interface{ Signing() crypto.Signer }
+var _ rsa.PublicKey
+func f(k Keys) { k.Signing().Sign(nil, nil, crypto.SHA256) }`, "go-import-only"},
+		// Containers of structs.
+		{"key field of a struct in a slice", `package p
+import ("crypto"; "crypto/rsa")
+type slot struct{ key *rsa.PrivateKey }
+func f(slots []slot) { for _, s := range slots { s.key.Sign(nil, nil, crypto.SHA256) } }`, "go-rsa-sign"},
+		{"key field of a struct in a map", `package p
+import ("crypto"; "crypto/ecdsa")
+type entry struct{ key *ecdsa.PrivateKey }
+func f(m map[string]entry) { m["a"].key.Sign(nil, nil, crypto.SHA256) }`, "go-ecdsa-sign"},
+		{"other field of a struct in a slice", `package p
+import "crypto/rsa"
+type signer struct{}
+func (signer) Sign(a, b, c any) {}
+type slot struct{ key *rsa.PrivateKey; s signer }
+func f(slots []slot) { for _, x := range slots { x.s.Sign(nil, nil, nil) } }`, "go-import-only"},
+		// Pointers.
+		{"key behind a pointer to a pointer", `package p
+import ("crypto"; "crypto/ecdsa")
+func f(pk **ecdsa.PrivateKey) { (*pk).Sign(nil, nil, crypto.SHA256) }`, "go-ecdsa-sign"},
+		{"dereferenced pointer to something else", `package p
+import "crypto/ecdsa"
+type signer struct{}
+func (signer) Sign(a, b, c any) {}
+var _ ecdsa.PublicKey
+func f(p **signer) { (*p).Sign(nil, nil, nil) }`, "go-import-only"},
 		{"received from a channel", `package p
 import "crypto/ed25519"
 func f(ch <-chan ed25519.PrivateKey) { k := <-ch; k.Sign(nil, nil, nil) }`, "go-ed25519-sign"},

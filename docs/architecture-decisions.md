@@ -493,3 +493,29 @@ installation access token for a GitHub App", "Validating webhook deliveries" (fe
   upload that may be refused without failing the check. The gate's failure comes after the upload.
 * All decisions are in `kyberlift.cli.ci`, tested like the rest of the package; `action.yml` only
   passes inputs through environment variables, never by interpolating them into shell code.
+
+## ADR-033 — Detection round four, and how its numbers are measured
+* The held-out sets that exposed this round's gaps were used to fix them, so they were moved into the
+  regression sets (`held-out` to `cases`, `python-held-out` to `python`, `java-held-out` to `java`)
+  and no recall is claimed from them. One name clashed and was moved as `ecdh-x25519-2`.
+* New held-out sets were written after every fix was in, without running the scanner on them, and
+  scored once. The label files were hashed before the first run. Their first score is the published
+  one: Go 0.78 recall and 1.00 precision, Python 0.91 and 1.00, Java 0.80 and 0.84.
+* These sets mix new shapes of the fixed patterns, ordinary code and negatives. They are less
+  adversarial than the earlier Go probes, which were chosen to defeat the scanner, so the jump in Go
+  recall overstates the improvement. The same author wrote the fixes and the sets. Both points are
+  stated next to the numbers in the README, on the website and in `docs/benchmark.md`.
+* Labels follow the existing scope (ADR-031): a reviewer marks the line where an operation happens.
+  An algorithm constant defined in one file and used in another is labelled at the use; the scanner's
+  report at the definition is scored as a false alarm. The benchmark test that guards the README's
+  "nothing reported where there is no cryptography" claim now allows such a report anywhere in the
+  same repository, not only the same file, under the rule of a missed label. It still fails on a report
+  in a repository with nothing of that rule labelled.
+* Go resolution stays syntactic: type-switch variables are typed per use (the parser gives every case
+  the same object), type parameters through the instantiation written in the declaration, functions of
+  other packages through their declared results, and function literals through their declared results.
+  Nothing is inferred from bodies.
+* HTTPS clients whose TLS configuration the source does not show (`requests`, `urllib3`, OkHttp) are
+  reported because each is a place a TLS key exchange happens, but the Python ones once per file, at
+  MEDIUM confidence, so a project with hundreds of calls gets one finding per file, not per call.
+

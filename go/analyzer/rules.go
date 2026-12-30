@@ -66,6 +66,7 @@ var symbolRules = map[string]map[string]rule{
 	},
 	"crypto/ed25519": {
 		"GenerateKey":       {"go-ed25519-keygen", "Ed25519", PurposeKeyGeneration, "key-generation"},
+		"NewKeyFromSeed":    {"go-ed25519-keygen", "Ed25519", PurposeKeyGeneration, "key-from-seed"},
 		"Sign":              {"go-ed25519-sign", "Ed25519", PurposeDigitalSignature, "sign"},
 		"Verify":            {"go-ed25519-sign", "Ed25519", PurposeDigitalSignature, "verify"},
 		"VerifyWithOptions": {"go-ed25519-sign", "Ed25519", PurposeDigitalSignature, "verify"},

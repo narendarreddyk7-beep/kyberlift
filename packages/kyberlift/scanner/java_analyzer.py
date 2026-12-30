@@ -10,9 +10,10 @@ no type inference.
 A class name is resolved only when the file imports it (by name, or through a
 wildcard import of exactly one package that has it) or writes it fully
 qualified. A name the file declares itself, or imports from somewhere else, is
-never resolved. An algorithm given as a ``String`` constant of the same file is
-followed, as are concatenations of literals and constants and the two branches
-of a conditional expression; anything else is reported as "not statically resolved" for the
+never resolved. An algorithm given as a ``String`` constant or field of the same
+file is followed (written bare, as ``this.name``, or as ``Nested.NAME`` of a class
+declared in the file), as are concatenations of literals and constants and the two
+branches of a conditional expression; anything else is reported as "not statically resolved" for the
 factories that are always public-key (KeyPairGenerator, Signature, KeyAgreement,
 KEM) and not reported at all for ``Cipher``, which is mostly symmetric.
 
@@ -29,7 +30,7 @@ from typing import Any
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-java-analyzer"
-ANALYZER_VERSION = "0.3.0"
+ANALYZER_VERSION = "0.4.0"
 IGNORED_DIRS = frozenset({"node_modules", "vendor", "third_party", "target", "build", "out", "generated"})
 MAX_SNIPPET_LINES = 12
 
@@ -73,7 +74,12 @@ TLS_ENTRY_POINTS = {
     "org.apache.http.ssl.SSLContexts": {"createDefault", "createSystemDefault", "custom"},
     "org.apache.hc.core5.ssl.SSLContexts": {"createDefault", "createSystemDefault", "custom"},
     "java.net.http.HttpClient": {"newHttpClient", "newBuilder"},
+    "javax.net.ssl.SSLSocketFactory": {"getDefault"},
+    "javax.net.ssl.SSLServerSocketFactory": {"getDefault"},
 }
+# HTTP clients created with `new`, whose TLS uses the JDK's default named groups. OkHttp's ConnectionSpec
+# picks TLS versions and cipher suites, never the key exchange groups, so a spec does not change this.
+HTTP_CLIENT_CLASSES = {"okhttp3.OkHttpClient": {(), ("Builder",)}}
 
 _BC = "org.bouncycastle.crypto."
 BOUNCY_CASTLE: dict[str, Rule] = {
@@ -107,6 +113,22 @@ BOUNCY_CASTLE: dict[str, Rule] = {
     _BC + "agreement.DHBasicAgreement": Rule("java-key-agreement", "Diffie-Hellman", KEX, "key-agreement"),
 }
 
+# Nimbus JOSE+JWT signer, verifier, encrypter and decrypter classes: the class fixes the algorithm family.
+_NIMBUS = "com.nimbusds.jose.crypto."
+NIMBUS: dict[str, Rule] = {
+    **{_NIMBUS + c: Rule("java-jwt-sign", "RSA (Nimbus JWS: RS256 to PS512)", SIGN, op)
+       for c, op in (("RSASSASigner", "sign"), ("RSASSAVerifier", "verify"))},
+    **{_NIMBUS + c: Rule("java-jwt-sign", "ECDSA (Nimbus JWS: ES256 to ES512)", SIGN, op)
+       for c, op in (("ECDSASigner", "sign"), ("ECDSAVerifier", "verify"))},
+    **{_NIMBUS + c: Rule("java-jwt-sign", "Ed25519 (Nimbus JWS: EdDSA)", SIGN, op)
+       for c, op in (("Ed25519Signer", "sign"), ("Ed25519Verifier", "verify"))},
+    **{_NIMBUS + c: Rule("java-rsa-encrypt", "RSA-OAEP or RSA1_5 (Nimbus JWE)", ENC, op)
+       for c, op in (("RSAEncrypter", "encrypt"), ("RSADecrypter", "decrypt"))},
+    **{_NIMBUS + c: Rule("java-key-agreement", f"{alg} (Nimbus JWE, ECDH-ES)", KEX, op)
+       for c, alg, op in (("ECDHEncrypter", "ECDH", "encrypt"), ("ECDHDecrypter", "ECDH", "decrypt"),
+                          ("X25519Encrypter", "X25519", "encrypt"), ("X25519Decrypter", "X25519", "decrypt"))},
+}  # fmt: skip
+
 # JWT libraries: the constant (or factory method) names the algorithm.
 JWT_CONSTANT_CLASSES = {
     "io.jsonwebtoken.SignatureAlgorithm",
@@ -128,9 +150,12 @@ AUTH0_NAMES = {
     **dict.fromkeys(("ECDSA256", "ECDSA256K", "ECDSA384", "ECDSA512"), "ECDSA"),
 }
 
-KNOWN = {*FACTORIES, SSL_CONTEXT, *TLS_ENTRY_POINTS, *BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
+KNOWN = {
+    *FACTORIES, SSL_CONTEXT, *TLS_ENTRY_POINTS, *BOUNCY_CASTLE, *NIMBUS, *HTTP_CLIENT_CLASSES,
+    *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0,
+}  # fmt: skip
 # Classes whose import, with no finding, is worth an informational note.
-NOTEWORTHY = {*BOUNCY_CASTLE, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
+NOTEWORTHY = {*BOUNCY_CASTLE, *NIMBUS, *JWT_CONSTANT_CLASSES, JWT_SIG_HOLDER, JWT_AUTH0}
 _BY_SIMPLE: dict[str, list[str]] = {}
 for _fqn in sorted(KNOWN):
     _BY_SIMPLE.setdefault(_fqn.rsplit(".", 1)[1], []).append(_fqn)
@@ -161,9 +186,14 @@ def classify_algorithm(factory: str, name: str) -> Rule | None:
     if factory == "java.security.Signature":
         if n in {"RSASSA-PSS"} or "WITHRSA" in n:
             return Rule("java-rsa-sign", f"RSA ({name})", SIGN, op)
-        if "WITHECDSA" in n or n == "ECDSA":
+        # Bouncy Castle's provider adds PLAIN-ECDSA and CVC-ECDSA (other encodings of the same ECDSA
+        # signature) and ECDDSA (deterministic ECDSA).
+        if any(w in n for w in ("WITHECDSA", "WITHPLAIN-ECDSA", "WITHCVC-ECDSA", "WITHECDDSA")) or n in {
+            "ECDSA",
+            "ECDDSA",
+        }:
             return Rule("java-ecdsa-sign", f"ECDSA ({name})", SIGN, op)
-        if "WITHDSA" in n or n == "DSA":
+        if "WITHDSA" in n or "WITHDDSA" in n or n in {"DSA", "DDSA"}:
             return Rule("java-dsa-sign", f"DSA ({name})", SIGN, op)
         if n in {"ED25519", "ED448", "EDDSA"}:
             return Rule("java-eddsa", name, SIGN, op)
@@ -171,12 +201,16 @@ def classify_algorithm(factory: str, name: str) -> Rule | None:
     if factory in {"javax.crypto.KeyAgreement", "javax.crypto.KEM"}:
         if n in {"ECDH", "ECDHC", "ECMQV", "DH", "DIFFIEHELLMAN", "X25519", "X448", "XDH", "DHKEM"}:
             return Rule("java-key-agreement", name, KEX, op)
+        # Bouncy Castle: the agreement followed by the KDF applied to its output, "ECDHWITHSHA256KDF".
+        head = n.split("WITH", 1)[0]
+        if "WITH" in n and head in {"ECDH", "ECCDH", "ECDHC", "ECMQV", "DH", "X25519", "X448", "XDH"}:
+            return Rule("java-key-agreement", name, KEX, op)
         return None
     # KeyPairGenerator creates keys; KeyFactory converts existing ones, which says nothing about their use.
     keys = UNKNOWN if factory == "java.security.KeyFactory" else KEYS
     if n in {"RSA", "RSASSA-PSS"}:
         return Rule("java-rsa-key", "RSA", keys, op)
-    if n in {"EC", "ECDSA", "ECDH"}:
+    if n in {"EC", "ECDSA", "ECDH", "ECDHC", "ECMQV"}:  # ECDHC and ECMQV: Bouncy Castle names
         return Rule("java-ec-key", "Elliptic curve (ECDSA or ECDH)", keys, op)
     if n == "DSA":
         return Rule("java-dsa-key", "DSA", keys, op)
@@ -285,6 +319,7 @@ class _File:
     static_wildcards: set[str] = field(default_factory=set)  # import static C.*
     declared: set[str] = field(default_factory=set)
     constants: dict[str, str] = field(default_factory=dict)
+    array_constants: dict[str, list[str]] = field(default_factory=dict)  # String[] X = {"a", "b"}
     hit: set[str] = field(default_factory=set)
     out: list[dict[str, Any]] = field(default_factory=list)
 
@@ -369,9 +404,37 @@ def _header(f: _File) -> None:
             value = t[i + 2] if i + 2 < len(t) else None
             if _is(prev, "id", "String") and _is(value, "str") and _is(t[i + 3] if i + 3 < len(t) else None, "p", ";"):
                 f.constants[tok.text] = value.text  # type: ignore[union-attr]
+            elif i >= 3 and _is(t[i - 1], "p", "]") and _is(t[i - 2], "p", "[") and _is(t[i - 3], "id", "String"):
+                strings = _array_initializer(t, i + 2)
+                if strings is not None:
+                    f.array_constants[tok.text] = strings
     for name, count in assigned.items():
         if count > 1:
             f.constants.pop(name, None)  # reassigned somewhere: not a constant
+            f.array_constants.pop(name, None)
+
+
+def _array_initializer(t: list[Tok], k: int) -> list[str] | None:
+    """{"a", "b"} or new String[] {"a", "b"} starting at t[k] and ending with ";": the strings, else None."""
+    if _is(t[k] if k < len(t) else None, "id", "new"):
+        if not (
+            k + 3 < len(t) and _is(t[k + 1], "id", "String") and _is(t[k + 2], "p", "[") and _is(t[k + 3], "p", "]")
+        ):
+            return None
+        k += 4
+    if not _is(t[k] if k < len(t) else None, "p", "{"):
+        return None
+    out: list[str] = []
+    j = k + 1
+    while j < len(t) and not _is(t[j], "p", "}"):
+        if t[j].kind == "str":
+            out.append(t[j].text)
+        elif not _is(t[j], "p", ","):
+            return None  # anything but string literals: not settled by the source
+        j += 1
+    if j + 1 >= len(t) or not _is(t[j + 1], "p", ";") or not out:
+        return None
+    return out
 
 
 def _chain(t: list[Tok], i: int) -> tuple[list[Tok], int]:
@@ -415,19 +478,41 @@ def _arguments(t: list[Tok], open_index: int) -> list[list[Tok]]:
     return args
 
 
+def _constant_name(f: _File, op: list[Tok]) -> str | None:
+    """NAME, this.NAME, or Nested.NAME (a class declared in this file): the constant's name, else None."""
+    if not op or len(op) % 2 == 0 or any(not _is(x, "p", ".") for x in op[1::2]):
+        return None
+    ids = op[::2]
+    if any(x.kind != "id" for x in ids):
+        return None
+    qualifiers = [x.text for x in ids[:-1]]
+    if qualifiers == ["this"] or all(q in f.declared for q in qualifiers):
+        return ids[-1].text
+    return None
+
+
+def _operands(toks: list[Tok]) -> list[list[Tok]] | None:
+    parts: list[list[Tok]] = [[]]
+    for tok in toks:
+        if _is(tok, "p", "+"):
+            parts.append([])
+        else:
+            parts[-1].append(tok)
+    return None if any(not p for p in parts) else parts
+
+
 def _concat(f: _File, toks: list[Tok]) -> tuple[str | None, bool]:
     """ "A" + CONST + "B": the joined value, and whether a constant was involved. None if anything else."""
-    if not toks or len(toks) % 2 == 0:
+    parts = _operands(toks)
+    if not parts:
         return None, False
     out, used_const = [], False
-    for k, tok in enumerate(toks):
-        if k % 2:
-            if not _is(tok, "p", "+"):
-                return None, False
-        elif tok.kind == "str":
-            out.append(tok.text)
-        elif tok.kind == "id" and tok.text in f.constants:
-            out.append(f.constants[tok.text])
+    for op in parts:
+        name = _constant_name(f, op)
+        if len(op) == 1 and op[0].kind == "str":
+            out.append(op[0].text)
+        elif name is not None and name in f.constants:
+            out.append(f.constants[name])
             used_const = True
         else:
             return None, False
@@ -466,7 +551,7 @@ def _argument_values(f: _File, toks: list[Tok]) -> tuple[list[str] | None, str]:
     value, used_const = _concat(f, toks)
     if value is None:
         return None, "unresolved"
-    if len(toks) > 1:
+    if len(_operands(toks) or []) > 1:
         return [value], "concatenation"
     return [value], "constant" if used_const else "literal"
 
@@ -584,6 +669,19 @@ def _use(f: _File, cls: str, first: Tok, rest: list[Tok], end: int, after_new: b
     if cls in BOUNCY_CASTLE and after_new and not member and call:
         f.emit(first, last, BOUNCY_CASTLE[cls], cls, "CONFIRMED_CALL", "TOKEN_NEW", "HIGH")
         return
+    if cls in NIMBUS and after_new and not member and call:
+        f.emit(first, last, NIMBUS[cls], cls, "CONFIRMED_CALL", "TOKEN_NEW", "HIGH",
+               ["The Nimbus class fixes the algorithm family; the exact JWS or JWE algorithm is chosen by the "
+                "header or key it is used with."])  # fmt: skip
+        return
+    if cls in HTTP_CLIENT_CLASSES and after_new and call and tuple(member) in HTTP_CLIENT_CLASSES[cls]:
+        f.emit(first, last, Rule("java-tls-context", "TLS key exchange (JDK default named groups, through OkHttp)",
+                                 TLS, "http-client"),
+               cls + ("." + ".".join(member) if member else ""), "CONFIRMED_CALL", "TOKEN_NEW", "MEDIUM",
+               ["An HTTP client uses TLS only for https:// addresses; the addresses are not checked.",
+                "OkHttp uses the platform's TLS provider; on a standard JDK that is JSSE with its default named "
+                "groups unless jdk.tls.namedGroups is set."])  # fmt: skip
+        return
     alg: str | None = None
     named = ""
     if cls in JWT_CONSTANT_CLASSES and member:  # SignatureAlgorithm.RS256, or SignatureAlgorithm.RS256.getName()
@@ -637,6 +735,13 @@ def _named_groups(f: _File, i: int) -> None:
         x.kind == "str" or (x.kind == "p" and x.text in "[]{},") or (x.kind == "id" and x.text in {"new", "String"})
         for x in inner
     )
+    extra: dict[str, Any] = {}
+    note: list[str] = []
+    constant = _constant_name(f, inner)
+    if constant is not None and constant in f.array_constants:  # setNamedGroups(GROUPS)
+        names, literal_only = f.array_constants[constant], True
+        extra = {"named_groups_constant": constant}
+        note = [f"The group names come from the String[] constant {constant} of this file, assigned once."]
     if not names or not literal_only:
         return
     hybrid = any(m in n.lower() for n in names for m in HYBRID_GROUP_MARKERS)
@@ -644,15 +749,16 @@ def _named_groups(f: _File, i: int) -> None:
     f.emit(t[i], t[close], Rule("java-tls-named-groups", "TLS named groups: " + ", ".join(names), TLS,
                                 "key-exchange-group-selection"), "javax.net.ssl.SSLParameters.setNamedGroups",
            "HEURISTIC_METHOD_CALL", "TOKEN_METHOD_CALL", "MEDIUM",
-           ["The receiver is not resolved; setNamedGroups is matched by name in a file that imports javax.net.ssl."],
-           {"named_groups": names, "hybrid_listed": hybrid, "classical_listed": classical})  # fmt: skip
+           ["The receiver is not resolved; setNamedGroups is matched by name in a file that imports javax.net.ssl.",
+            *note],
+           {"named_groups": names, "hybrid_listed": hybrid, "classical_listed": classical, **extra})  # fmt: skip
 
 
 # Standard JCA signature names ("SHA256withRSA", "SHA384WithRSAEncryption", "SHA256withECDSA"). As string
 # literals they are almost always algorithm identifiers, wherever they are used: a certificate signer
 # builder, a constant, a lookup table.
 _SIGNATURE_NAME = re.compile(
-    r"^(SHA(1|224|256|384|512)|SHA3-(224|256|384|512))WITH(RSA(ENCRYPTION|ANDMGF1)?|ECDSA|DSA)$"
+    r"^(SHA(1|224|256|384|512)|SHA3-(224|256|384|512))WITH(RSA(ENCRYPTION|ANDMGF1|/PSS)?|ECDSA|DSA|PLAIN-ECDSA|CVC-ECDSA|ECDDSA)$"
 )
 
 

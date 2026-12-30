@@ -94,15 +94,20 @@ type fileCtx struct {
 	fieldSets map[*ast.Object][]fieldSet
 	pkgVars   map[*ast.CompositeLit]pkgVar
 	curveVars map[*ast.Object]*ast.CompositeLit // var x = []tls.CurveID{...}
+	curveOps  map[*ast.Object][]curveOp         // every binding of a local group list, in source order
 
 	// Syntactic types of cryptographic key values (types.go).
-	symType  map[*ast.Object]cryptoType
-	symElem  map[*ast.Object]cryptoType // slice, array, map or channel variable -> key type it holds
-	symChan  map[*ast.Object]bool       // the symElem entry is a channel
-	sshVar   map[*ast.Object]bool       // variable holding an x/crypto/ssh Config, ClientConfig or ServerConfig
-	recvType map[*ast.Object]string     // variable of a struct type of this package -> struct name
-	facts    *pkgFacts                  // structs, aliases and function results of the whole package
-	dotPaths []string                   // dot-imported paths, in source order
+	symType    map[*ast.Object]cryptoType
+	symElem    map[*ast.Object]cryptoType   // slice, array, map or channel variable -> key type it holds
+	symChan    map[*ast.Object]bool         // the symElem entry is a channel
+	sshVar     map[*ast.Object]bool         // variable holding an x/crypto/ssh Config, ClientConfig or ServerConfig
+	recvType   map[*ast.Object]string       // variable of a struct type of this package -> struct name
+	elemStruct map[*ast.Object]string       // slice, array, map or channel variable -> struct it holds
+	symArgs    map[*ast.Object][]ast.Expr   // variable of a generic struct type -> its type arguments
+	funcVar    map[*ast.Object][]cryptoType // variable holding a function literal -> its declared results
+	identType  map[*ast.Ident]cryptoType    // one use of a type-switch variable, in a case naming one key type
+	facts      *pkgFacts                    // structs, aliases and function results of the whole package
+	dotPaths   []string                     // dot-imported paths, in source order
 }
 
 func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partial bool, facts *pkgFacts) *fileCtx {
@@ -114,9 +119,12 @@ func newFileCtx(fset *token.FileSet, rel string, src []byte, f *ast.File, partia
 		litBind: map[*ast.CompositeLit]litBinding{}, objLits: map[*ast.Object][]*ast.CompositeLit{},
 		objBinds: map[*ast.Object]int{}, fieldSets: map[*ast.Object][]fieldSet{},
 		pkgVars: map[*ast.CompositeLit]pkgVar{}, curveVars: map[*ast.Object]*ast.CompositeLit{},
-		symType: map[*ast.Object]cryptoType{}, symElem: map[*ast.Object]cryptoType{},
+		curveOps: map[*ast.Object][]curveOp{},
+		symType:  map[*ast.Object]cryptoType{}, symElem: map[*ast.Object]cryptoType{},
 		symChan: map[*ast.Object]bool{}, sshVar: map[*ast.Object]bool{},
 		recvType: map[*ast.Object]string{}, facts: facts,
+		elemStruct: map[*ast.Object]string{}, symArgs: map[*ast.Object][]ast.Expr{},
+		funcVar: map[*ast.Object][]cryptoType{}, identType: map[*ast.Ident]cryptoType{},
 	}
 	c.imports, c.hasPath, c.dotPaths = importsOf(f)
 	c.index()
@@ -290,9 +298,19 @@ func (c *fileCtx) index() {
 				}
 			}
 		case *ast.ValueSpec:
+			if len(x.Values) == 0 && x.Type != nil && c.isCurveSlice(x.Type) {
+				for _, name := range x.Names { // var groups []tls.CurveID: starts empty
+					if name.Obj != nil {
+						c.curveOps[name.Obj] = append(c.curveOps[name.Obj], curveOp{pos: x.Pos(), kind: curveStart})
+					}
+				}
+			}
 			for i, name := range x.Names {
 				if name.Obj == nil || len(x.Values) == 0 {
 					continue
+				}
+				if len(x.Names) == len(x.Values) {
+					c.recordCurveOp(name.Obj, x.Values[i], x.Pos())
 				}
 				c.objBinds[name.Obj]++
 				if len(x.Names) != len(x.Values) {
@@ -311,8 +329,10 @@ func (c *fileCtx) index() {
 					}
 					c.objBinds[l.Obj]++
 					if len(x.Lhs) != len(x.Rhs) {
+						c.curveOps[l.Obj] = append(c.curveOps[l.Obj], curveOp{pos: x.Pos(), kind: curveOther})
 						continue
 					}
+					c.recordCurveOp(l.Obj, x.Rhs[i], x.Pos())
 					if lit, _ := c.tlsConfigLit(x.Rhs[i]); lit != nil {
 						bind(lit, l.Obj, x)
 					}
@@ -847,6 +867,71 @@ func (c *fileCtx) visitAssign(as *ast.AssignStmt) {
 
 // classifyGroups emits a TLS_CONFIGURATION finding for an explicit
 // CurvePreferences value and returns a pointer to it.
+// A local group list followed through its bindings: a literal or an empty declaration,
+// then appends of CurveID constants to itself. Anything else makes it unresolvable.
+type curveOpKind int
+
+const (
+	curveStart  curveOpKind = iota // var g []tls.CurveID, or g := []tls.CurveID{...}
+	curveAppend                    // g = append(g, tls.X25519, ...)
+	curveOther                     // any other assignment to g
+)
+
+type curveOp struct {
+	pos   token.Pos
+	kind  curveOpKind
+	elems []ast.Expr
+}
+
+func (c *fileCtx) isCurveSlice(t ast.Expr) bool {
+	arr, ok := unparen(t).(*ast.ArrayType)
+	return ok && arr.Len == nil && c.isTLSType(arr.Elt, "CurveID")
+}
+
+func (c *fileCtx) recordCurveOp(obj *ast.Object, v ast.Expr, pos token.Pos) {
+	if lit, ok := c.curveListLit(v); ok {
+		c.curveOps[obj] = append(c.curveOps[obj], curveOp{pos: pos, kind: curveStart, elems: lit.Elts})
+		return
+	}
+	if call, ok := unparen(v).(*ast.CallExpr); ok && !call.Ellipsis.IsValid() && len(call.Args) >= 1 {
+		if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "append" && fn.Obj == nil {
+			if self, ok := unparen(call.Args[0]).(*ast.Ident); ok && self.Obj == obj {
+				c.curveOps[obj] = append(c.curveOps[obj], curveOp{pos: pos, kind: curveAppend, elems: call.Args[1:]})
+				return
+			}
+		}
+	}
+	if len(c.curveOps[obj]) > 0 { // only a variable already known as a group list is spoiled
+		c.curveOps[obj] = append(c.curveOps[obj], curveOp{pos: pos, kind: curveOther})
+	}
+}
+
+// builtCurveList returns the list a local variable holds where it is used, when every
+// binding before that point is the start of the list (a literal, or an empty declaration)
+// or an append of plain elements to it.
+func (c *fileCtx) builtCurveList(obj *ast.Object, use token.Pos) (*ast.CompositeLit, bool) {
+	ops := c.curveOps[obj]
+	if len(ops) == 0 || ops[0].kind != curveStart {
+		return nil, false
+	}
+	var elems []ast.Expr
+	for i, op := range ops {
+		if op.pos >= use {
+			break
+		}
+		switch {
+		case op.kind == curveStart && i == 0:
+			elems = append(elems, op.elems...)
+		case op.kind == curveAppend:
+			elems = append(elems, op.elems...)
+		default:
+			return nil, false
+		}
+	}
+	// An empty result (var g []tls.CurveID, never appended to) is a nil list: Go's defaults.
+	return &ast.CompositeLit{Lbrace: ops[0].pos, Elts: elems}, true
+}
+
 func (c *fileCtx) classifyGroups(node ast.Node, value ast.Expr, evType, conf string, attrs map[string]any) *Finding {
 	if isNilIdent(value) {
 		return c.emitTLS(node, "go-tls-default-groups", "TLS key exchange (Go default groups)", conf, evType, attrs,
@@ -857,6 +942,10 @@ func (c *fileCtx) classifyGroups(node ast.Node, value ast.Expr, evType, conf str
 			attrs["curve_preferences_variable"] = id.Name
 			attrs["curve_preferences_declared_line"] = c.fset.Position(declared.Pos()).Line
 			value = declared
+		} else if built, ok := c.builtCurveList(id.Obj, node.Pos()); ok {
+			attrs["curve_preferences_variable"] = id.Name
+			attrs["curve_preferences_bindings"] = len(c.curveOps[id.Obj])
+			value = built
 		}
 	}
 	lit, ok := value.(*ast.CompositeLit)

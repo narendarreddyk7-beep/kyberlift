@@ -60,14 +60,51 @@ integration-test script in Spring Security).
 Each fix has tests, and the benchmark label scope was widened to match (see
 [`benchmark.md`](benchmark.md)).
 
+## Rerun with 0.6.0
+
+The same 14 projects at the same commits were scanned on 2026-12-30 with the code before the 0.6.0
+detection round (which already had the noise reductions below) and with 0.6.0. Every added finding
+was read against its source line.
+
+| Project | Findings | HIGH | Scan time |
+| --- | ---: | ---: | ---: |
+| smallstep/certificates | 536 → 536 | 31 → 31 | 0.7 s |
+| cloudflare/cfssl | 343 → 343 | 1 → 1 | 1.4 s |
+| caddyserver/caddy | 168 → 168 | 14 → 14 | 0.6 s |
+| nats-io/nats-server | 159 → 159 | 8 → 8 | 1.6 s |
+| traefik/traefik | 303 → 303 | 47 → 47 | 1.0 s |
+| paramiko/paramiko | 166 → 166 | 6 → 6 | 0.7 s |
+| certbot/certbot | 57 → 68 | 1 → 1 | 2.0 s |
+| jpadilla/pyjwt | 49 → 49 | 0 → 0 | 0.5 s |
+| mitmproxy/mitmproxy | 38 → 41 | 0 → 0 | 2.5 s |
+| element-hq/synapse | 12 → 14 | 0 → 0 | 8.3 s |
+| jwtk/jjwt | 1,244 → 1,244 | 3 → 3 | 0.8 s |
+| spring-projects/spring-security | 626 → 630 | 7 → 8 | 9.5 s |
+| netty/netty | 366 → 367 | 0 → 0 | 10.2 s |
+| keycloak/keycloak | 583 → 588 | 9 → 9 | 21.9 s |
+
+- **Added, all real:** 17 `requests`/`urllib3` TLS findings (one per file, MEDIUM), 9 Nimbus
+  `RSASSASigner` uses and one `RSAEncrypter` (all in Spring Security tests; the encrypter is the one
+  new HIGH), 4 `SSLSocketFactory.getDefault()`, one OkHttp client, one `setNamedGroups` with a
+  constant array (a Keycloak test), and 3 `ed25519.NewKeyFromSeed` in cfssl. In cfssl and Spring
+  Security, 10 import notices disappeared because the import is now matched to a use.
+- **Unchanged:** the Go type changes of this round found nothing new in these five Go projects; the
+  patterns they cover were not present, or were already reached another way.
+- No crash, timeout or new parse error. Keycloak, the largest, took 22 seconds.
+- Caddy's default cipher-suite list is still one HIGH finding per suite (a real preference); the
+  lookup tables in Traefik and smallstep are still one LOW finding each. jjwt's 1,222 import
+  notices still collapse to nine lines in the text report.
+
+## Noise fixed after the first trial
+
+- **Cipher-suite lookup tables** (Traefik's `pkg/tls/cipher.go`, smallstep's
+  `authority/config/tls_options.go`) are one LOW `go-tls-cipher-suite-table` finding instead of a HIGH
+  finding per entry. Caddy's `defaultCipherSuitesWithAESNI` is a real default and stays HIGH.
+- **Import notices** are grouped by library in the text report, the Markdown summary and the
+  dashboard.
+
 ## Not fixed
 
-- **Cipher-suite lookup tables give one HIGH finding per entry.** Traefik's `pkg/tls/cipher.go` and
-  smallstep's `authority/config/tls_options.go` map names to every suite the product supports. The
-  entries are real, but a table of what can be configured is not a configured preference. Caddy's
-  `defaultCipherSuitesWithAESNI` is a real default and rightly HIGH.
-- **Import notices are numerous.** One informational finding per file that imports a crypto library
-  (1,222 of 1,241 in jjwt, a JWT library). They should be grouped in reports.
 - **Authlib JWT** (`authlib.jose`), used by Synapse, is not recognised.
 - **Unresolved `Cipher.getInstance(name)`** is not reported, because most such calls are AES. RSA
   encryption behind such a call is found only where its transformation string is written (as in

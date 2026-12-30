@@ -11,7 +11,9 @@ There are no migration recipes for Python: every finding goes to expert review.
 
 Known limits, by design: no type inference (a method called on a key object
 is not resolved, apart from a few method names that are specific enough, or
-whose arguments are), no tracking across files, no evaluation of non-literal arguments, and files are
+whose arguments are, or a receiver built in the same expression or assigned once
+from a known class), no tracking across files, no evaluation of non-literal
+arguments other than a module-level constant assigned once, and files are
 parsed with the Python that runs Kyberlift, so syntax newer than that
 interpreter is reported as a parse error rather than guessed at.
 """
@@ -28,7 +30,7 @@ from typing import Any
 from kyberlift.scanner.walk import walk_and_analyze
 
 ANALYZER_NAME = "kyberlift-python-analyzer"
-ANALYZER_VERSION = "0.3.0"
+ANALYZER_VERSION = "0.4.0"
 
 IGNORED_DIRS = frozenset(
     {"node_modules", "vendor", "third_party", "site-packages", "venv", "env", "__pycache__", "build", "dist"}
@@ -196,6 +198,23 @@ JWT_ALGORITHMS = {
     "EdDSA": Rule("py-jwt-sign", "Ed25519", SIGN, "sign-or-verify"),
 }
 JWT_FUNCTIONS = {"jwt.encode", "jwt.decode", "jose.jwt.encode", "jose.jwt.decode", "jose.jws.sign", "jose.jws.verify"}
+# PyJWT's classes behind jwt.encode / jwt.decode, used directly: PyJWT().encode(...), jws.decode(...).
+JWT_CLASSES = {"jwt.PyJWT", "jwt.PyJWS", "jwt.api_jwt.PyJWT", "jwt.api_jws.PyJWS"}
+JWT_CLASS_METHODS = {"encode", "decode", "decode_complete"}
+
+# paramiko classes whose connect() authenticates with a key when given one.
+SSH_CLIENTS = {"paramiko.SSHClient", "paramiko.client.SSHClient", "paramiko.Transport", "paramiko.transport.Transport"}
+SSH_TRANSPORTS = {"paramiko.Transport", "paramiko.transport.Transport"}
+
+# HTTP clients that build an ssl context with OpenSSL's defaults inside urllib3. They are reported
+# once per file, at the first call, because every call shares the same unseen configuration.
+HTTPS_CLIENTS = {
+    **{f"requests.{m}": "requests" for m in ("get", "post", "put", "patch", "delete", "head", "options", "request")},
+    "requests.Session": "requests", "requests.session": "requests",
+    "urllib3.PoolManager": "urllib3", "urllib3.HTTPSConnectionPool": "urllib3", "urllib3.request": "urllib3",
+    "urllib3.connection_from_url": "urllib3", "urllib3.util.ssl_.create_urllib3_context": "urllib3",
+    "urllib3.util.create_urllib3_context": "urllib3",
+}  # fmt: skip
 
 # OpenSSL names of classical elliptic-curve groups accepted by SSLContext.set_ecdh_curve.
 HYBRID_GROUP_MARKERS = ("mlkem", "MLKEM", "kyber", "Kyber")
@@ -209,6 +228,8 @@ class _File:
     shadowed: set[str] = field(default_factory=set)
     star_modules: list[str] = field(default_factory=list)  # from M import *
     instances: dict[str, str] = field(default_factory=dict)  # name assigned once from Q(...) -> Q
+    constants: dict[str, tuple[list[str], int]] = field(default_factory=dict)  # module constant -> strings, line
+    https_calls: list[tuple[ast.Call, str]] = field(default_factory=list)  # requests/urllib3 calls, in order
     padding_use: dict[int, str] = field(default_factory=dict)  # id(PKCS1v15() call) -> rule
     top_levels: dict[str, int] = field(default_factory=dict)  # watched top-level package -> import line
     hit: set[str] = field(default_factory=set)
@@ -305,15 +326,26 @@ def _collect_bindings(tree: ast.AST, f: _File) -> None:
 
     # Simple assignments: alias = resolvable chain, or instance = Resolvable(...).
     simple: dict[str, ast.expr] = {}
+    module_level: set[str] = set()
     if isinstance(tree, ast.Module):
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 simple.setdefault(node.targets[0].id, node.value)
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                module_level.add(stmt.targets[0].id)
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                module_level.add(stmt.target.id)
+                simple.setdefault(stmt.target.id, stmt.value)
     for name, count in stores.items():
         value = simple.get(name)
         if count != 1 or value is None or name in f.imports or name in f.shadowed:
             f.shadowed.add(name)
             continue
+        # ALGORITHM = "RS256" at module level, never rebound: a constant whose strings are known.
+        strings = _literal_strings(value)
+        if name in module_level and strings is not None:
+            f.constants[name] = (strings, getattr(value, "lineno", 0))
         f.shadowed.add(name)  # resolved below, if at all, under its own rules
         if isinstance(value, ast.Name | ast.Attribute):
             target = _qualified(value, f)
@@ -364,6 +396,15 @@ def _literal_strings(node: ast.AST | None) -> list[str] | None:
     return None
 
 
+def _receiver_class(node: ast.expr, f: _File) -> str | None:
+    """The class of a receiver built in place, Cls(...).method(), or assigned once, x = Cls()."""
+    if isinstance(node, ast.Call):
+        return _qualified(node.func, f)
+    if isinstance(node, ast.Name):
+        return f.instances.get(node.id)
+    return None
+
+
 def _visit_call(call: ast.Call, f: _File, handled: set[int]) -> None:
     name = _qualified(call.func, f)
     if name is None:
@@ -373,6 +414,9 @@ def _visit_call(call: ast.Call, f: _File, handled: set[int]) -> None:
     handled.add(id(call.func))
     if name in JWT_FUNCTIONS:
         _visit_jwt(call, name, f)
+        return
+    if name in HTTPS_CLIENTS:
+        f.https_calls.append((call, name))
         return
     rule = SYMBOLS.get(name)
     if rule is not None:
@@ -441,16 +485,63 @@ def _visit_method(call: ast.Call, func: ast.Attribute, f: _File) -> None:
                 attrs["key_size"] = call.args[1].value
             f.emit(call, rule, "OpenSSL.crypto.PKey.generate_key", "CONFIRMED_CALL", "AST_METHOD_CALL", "HIGH",
                    [f"The key type is the pyOpenSSL constant {key_type}."], attrs)  # fmt: skip
-    elif method == "connect" and receiver and f.instances.get(receiver) == "paramiko.SSHClient":
-        keyed = [k.arg for k in call.keywords if k.arg in {"key_filename", "pkey"}]
+    elif method in JWT_CLASS_METHODS and _receiver_class(func.value, f) in JWT_CLASSES:
+        cls = _receiver_class(func.value, f) or ""
+        _visit_jwt(call, f"{cls}.{method}", f)
+    elif method in {"connect", "auth_publickey"} and receiver and f.instances.get(receiver) in SSH_CLIENTS:
+        cls = f.instances[receiver]
+        if method == "connect":
+            keyed = [k.arg for k in call.keywords if k.arg in {"key_filename", "pkey"} and not _is_none(k.value)]
+        else:  # Transport.auth_publickey(username, key) always uses a key
+            keyed = ["key"] if cls in SSH_TRANSPORTS else []
         if keyed:
             f.emit(
                 call,
                 Rule("py-ssh-publickey-auth", "SSH public-key authentication (algorithm set by the key)", SIGN,
                      "authenticate"),
-                "paramiko.SSHClient.connect", "CONFIRMED_CALL", "AST_METHOD_CALL", "HIGH",
-                [f"{receiver} is assigned once in this file from paramiko.SSHClient()."], {"key_argument": keyed[0]},
+                f"{cls}.{method}", "CONFIRMED_CALL", "AST_METHOD_CALL", "HIGH",
+                [f"{receiver} is assigned once in this file from {cls}()."], {"key_argument": keyed[0]},
             )  # fmt: skip
+
+
+def _is_none(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _plain_http(call: ast.Call) -> bool:
+    """requests.get("http://...") and the like: a literal URL that does not use TLS."""
+    url: ast.expr | None = None
+    for kw in call.keywords:
+        if kw.arg == "url":
+            url = kw.value
+    if url is None and call.args:
+        url = call.args[1] if call.func and _attr(call.func) == "request" and len(call.args) > 1 else call.args[0]
+    return isinstance(url, ast.Constant) and isinstance(url.value, str) and url.value.startswith("http://")
+
+
+def _attr(node: ast.expr) -> str:
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+
+
+def _emit_https(f: _File) -> None:
+    """One finding per file for requests/urllib3: they all use the same OpenSSL defaults, so a
+    finding per call would repeat the same unanswerable question."""
+    calls = [(c, n) for c, n in f.https_calls if not _plain_http(c)]
+    if not calls:
+        return
+    first, name = calls[0]
+    library = HTTPS_CLIENTS[name]
+    f.emit(
+        first,
+        Rule("py-tls-context", f"TLS key exchange (OpenSSL default groups, through {library} and urllib3)", TLS,
+             "https-client"),
+        name, "CONFIRMED_CALL", "AST_CALL", "MEDIUM",
+        [f"{library} creates its TLS context inside urllib3 with Python's ssl defaults; the source does not "
+         "show the key exchange groups.",
+         "Reported once per file, at the first call; the other calls share the same configuration."],
+        {"https_client": library, "calls_in_file": len(calls),
+         "other_call_lines": sorted({c.lineno for c, _ in calls[1:]})[:20]},
+    )  # fmt: skip
 
 
 def _visit_jwt(call: ast.Call, name: str, f: _File) -> None:
@@ -461,15 +552,20 @@ def _visit_jwt(call: ast.Call, name: str, f: _File) -> None:
     if value is None and name.endswith("encode") and len(call.args) >= 3:
         value = call.args[2]
     names = _literal_strings(value)
+    where = "The algorithm name is a literal in this call; the signing happens inside the library."
+    attrs: dict[str, Any] = {}
+    if names is None and isinstance(value, ast.Name) and value.id in f.constants:
+        names, line = f.constants[value.id]
+        where = (f"The algorithm name comes from the module constant {value.id} (line {line}), assigned once; "
+                 "the signing happens inside the library.")  # fmt: skip
+        attrs = {"algorithm_constant": value.id, "algorithm_constant_line": line}
     if names is None:
         return  # no literal algorithm: nothing can be stated
     for alg in names:
         rule = JWT_ALGORITHMS.get(alg)
         if rule is not None:
             f.emit(call, Rule(rule.rule_id, f"{rule.algorithm} ({alg})", rule.purpose, rule.operation), name,
-                   "CONFIRMED_CALL", "AST_CALL", "HIGH",
-                   ["The algorithm name is a literal in this call; the signing happens inside the library."],
-                   {"jwt_algorithm": alg})  # fmt: skip
+                   "CONFIRMED_CALL", "AST_CALL", "HIGH", [where], {"jwt_algorithm": alg, **attrs})  # fmt: skip
 
 
 _TEST_DIRS = frozenset({"test", "tests"})
@@ -500,6 +596,8 @@ def analyze_source(rel: str, src: str) -> tuple[list[dict[str, Any]], str | None
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 _visit_call(node, f, handled)
+        f.https_calls.sort(key=lambda cn: (cn[0].lineno, cn[0].col_offset))
+        _emit_https(f)
     except RecursionError:
         return [], "not analysed: nesting too deep"
     for top, line in sorted(f.top_levels.items(), key=lambda kv: kv[1]):

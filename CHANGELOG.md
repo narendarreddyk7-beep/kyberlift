@@ -1,6 +1,60 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-30 (pre-release)
+
+A detection round in all three languages, then fresh held-out sets scored once. The earlier held-out
+sets were used to find and fix the gaps below, so they are now regression tests and no recall is
+claimed from them.
+
+### Detection added
+- Go: a type switch types its variable inside each case that names one key type; struct fields
+  declared with a type parameter (`Holder[*ecdsa.PrivateKey]`); variables holding function literals
+  (`key := func() ed25519.PrivateKey {...}`); interface methods declared to return a key; functions
+  and methods of other packages of the same module, read from their declarations; structs held in
+  slices, arrays and maps (`slots[i].key`, `for _, s := range slots`); dereferenced pointers
+  (`(*pk).Sign`); TLS group lists built with `append` and plain local group lists;
+  `ed25519.NewKeyFromSeed`.
+- Python: JWT algorithms held in a module-level constant assigned once (a string, list or tuple);
+  PyJWT's `PyJWT` and `PyJWS` classes used directly; `paramiko.Transport` (`connect` with a key and
+  `auth_publickey`); TLS opened by `requests` and `urllib3`.
+- Java: algorithm names in fields (`this.algorithm`) and in constants of classes declared in the
+  same file (`Config.KEYS`); OkHttp clients; `SSLSocketFactory.getDefault()` and
+  `SSLServerSocketFactory.getDefault()`; Nimbus signer, verifier, encrypter and decrypter classes;
+  Bouncy Castle's JCA-only names (`SHA256withPLAIN-ECDSA`, `CVC-ECDSA`, `ECDDSA`, `ECMQV`,
+  `ECDHWITHSHA256KDF`); named groups passed as a `String[]` constant.
+
+### Noise and precision protections
+- `requests` and `urllib3` are reported once per file, at the first call, MEDIUM confidence, with the
+  other call lines listed: every call shares the same unseen configuration. A literal `http://`
+  address is not reported. The libraries are not added to the import notices.
+- Nothing is resolved from a value that can change: a constant or field assigned more than once, a
+  local variable, a parameter of the same name, a `None` key, a group list appended with `...` or
+  reassigned from a call, or an append after the configuration was built. Each case has a test.
+- A type switch narrows only cases that name exactly one type. Cross-package results are read only
+  for exported names of packages of the same module.
+- Bouncy Castle additions are limited to ECDSA and ECDH names; SM2 and GOST names stay unreported
+  rather than being labelled ECDSA.
+- The import-notice grouping and the Go cipher-suite lookup-table handling are unchanged; on the
+  real-world trial jjwt still collapses to nine lines and Caddy's default list is unchanged.
+
+### Measured
+- Fresh held-out sets, written after the fixes and scored once: Go recall 0.78, precision 1.00
+  (23 labels); Python recall 0.91, precision 1.00 (22 labels); Java recall 0.80, precision 0.84
+  (20 labels, three false alarms). These sets are less adversarial than the earlier Go sets, and
+  were written by the same project as the scanner; `docs/benchmark.md` explains both and lists
+  every miss.
+- Real-world trial rerun on the 14 projects: 36 findings added, all checked by hand and all real
+  (mostly `requests` TLS in Python, Nimbus signers and `SSLSocketFactory` in Java, three
+  `ed25519.NewKeyFromSeed` in cfssl); one HIGH added (an RSA-OAEP Nimbus encrypter in a Spring
+  Security test); no crash, timeout or new parse error.
+
+### Not detected yet
+- Go: method results through generic types, function-typed struct fields, methods of structs returned
+  by another package, map elements reached through a struct field. `x509.ParsePKCS8PrivateKey` stays unreported by
+  design (it returns `any`, so the algorithm is unknown); the label scope counts it, so it is a miss.
+- Python: JWT algorithms in class attributes, PyJWT instances stored on `self`.
+- Java: constants declared in another file, fields set in a constructor, `HttpsURLConnection`, named
+  groups passed through a `List`.
 
 ### Changed
 - Less noise. A file that imports a crypto library and does nothing recognised with it is now one
@@ -18,6 +72,7 @@
 ### Added
 - A test recomputes every detection number in the README and on the website from the benchmark,
   so a published figure cannot go stale.
+- Analyzer versions: Go, Python and Java analyzers 0.4.0.
 
 ## 0.5.0 — 2026-12-29 (pre-release)
 

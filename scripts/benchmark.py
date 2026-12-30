@@ -178,51 +178,53 @@ label. `go-import-only`, `py-import-only` and `java-import-only` notes are infor
 A correct "I cannot tell" is a true positive, not a false alarm: `go-tls-unresolved-groups` on an
 expression the scanner does not evaluate is the right answer, and is labelled as such.
 
-### The three sets
+### The sets
 
-**held-out** (`tests/benchmark/held-out`) is the current probe: written after the latest detection
-round, scored once, and never used to change a rule. It is the only honest measure here — but it is
-a *probe*, not a sample of real code: every case was chosen because it looked likely to defeat the
-scanner (type switches, generics, closures, functions and interfaces of other packages, structs held
-in maps and slices, double pointers, and group lists built with `append`). Its recall is therefore
-a lower bound, well below what the same scanner scores on ordinary code.
+**held-out**, **python-held-out** and **java-held-out** are the current probes, one per language. They
+were written after the latest detection round was finished, scored once, and never used to change a
+rule. They are the only honest measure here. The scanner was not run on them while they were written;
+the first score is the published one.
 
-The held-out set is replaced each round. The three earlier probes scored recall 0.40, 0.40 and
-0.36 when they were new; each time the scanner was then improved until it found everything in the
-probe, and the probe was moved to the regression set. The current probe scores 0.38. Each round
-closes the gaps it measured and the next probe finds new ones: the number that describes this
-scanner on unfamiliar code is the held-out recall, not the regression score. Its one false alarm
-is a "cannot tell": a group list built with `append` is reported as "not statically resolved"
-where a reviewer can see that it is classical.
+They are not a sample of real code, and this round's probes differ from earlier ones in a way that
+matters for reading the numbers. The earlier Go probes were made of cases chosen because they looked
+likely to defeat the scanner. The current probes mix three kinds of case: new shapes of the patterns
+the round just fixed (a type switch with two key types, a key behind a function-typed struct field, a
+generic container, group lists appended under a condition), ordinary uses of the same APIs, and
+negatives (symmetric-only code, a project's own types and modules named like a library's). They are
+less adversarial than the earlier Go probes, so part of the rise in Go recall comes from the probe, not
+the scanner. The same project wrote the detection changes and the probes, knowing what had changed.
 
-**regression** (`tests/benchmark/cases`) holds the three earlier probes. The rules were changed to
+Each probe is replaced each round. The four earlier Go probes scored recall 0.40, 0.40, 0.36 and 0.38
+when they were new; Python's two earlier probes 0.56 and 0.69, Java's 0.50 and 0.59. Each time the
+scanner was then improved until it found everything in the probe, and the probe was moved to the
+regression set.
+
+What the current probes still miss:
+
+- Go: a method result through a generic type (`Cache[string, *rsa.PrivateKey].Get`), a method of a
+  struct returned by another package's constructor, a key behind a function-typed struct field, a
+  method on a map element reached through a struct field, and `x509.ParsePKCS8PrivateKey`.
+- Python: a JWT algorithm held in a class attribute, and a `PyJWT` instance stored on `self`.
+- Java: an algorithm constant declared in another file (reported as "not statically resolved", and the
+  algorithm name reported where the constant is defined: two false alarms and a miss), a field set in a
+  constructor (reported as "not statically resolved": a false alarm and a miss), `HttpsURLConnection`,
+  and named groups passed through a `List`.
+
+**regression** (`tests/benchmark/cases`) holds the four earlier Go probes. The rules were changed to
 fit them (method and interface resolution, dot imports, `crypto/dsa`, `net/http` TLS entry points,
 JWT signing methods; then types shared across the files of a package, embedded fields, aliases,
 keys in slices and maps, local function results, TLS 1.2 cipher suites, NaCl box and SSH; then type
 assertions, channels, nested struct fields, method values, struct fields of other packages of the
 same module, `x509.Parse*` results, SSH fields set by assignment, SSH host key algorithms and NaCl
-sign), so it no longer measures anything new; it guards against regressions.
+sign; then type switches, generic struct fields, closures, interface methods, functions and methods of
+other packages of the same module, structs held in maps and slices, dereferenced pointers and group
+lists built with `append`), so it no longer measures anything new; it guards against regressions.
 
 **fixtures** (`examples/go`) is what the rules were originally developed against, so its scores are
 optimistic by construction.
 
-**python** and **java** hold the cases each analyzer was written or improved against, so they are
-optimistic by construction, like the Go fixtures. They include each language's first held-out set,
-which was moved there after the second round fixed its misses (Python scored recall 0.56 and Java
-0.50 on those sets when they were new). **python-held-out** and **java-held-out** are new sets,
-written after the second round and scored once. No analyzer was changed against them since. After
-the real-world trial (`docs/real-world-trial.md`) widened what counts as cryptography a reviewer
-would mark, to keys loaded from encoded data and signature algorithm names written as strings,
-that scope was applied to every set: it added one label to python-held-out (a key loaded from PEM,
-which is now found) and none to java-held-out.
-
-Python's current misses are JWT algorithms held in a module constant, the `PyJWT` class API,
-`paramiko.Transport`, and TLS opened by `requests`. Two of Java's three false alarms are again
-"algorithm not statically resolved" on lines a reviewer can read (an instance field, and a constant
-of a nested class), scored as a miss and a false alarm each. The third is that instance field's
-algorithm name reported where the field is defined, because the field is not followed to its use.
-Java's other misses are a named-groups array held in a constant, Bouncy Castle's JCA-only algorithm
-names, OkHttp, `SSLSocketFactory.getDefault()`, and Nimbus signer classes.
+**python** and **java** hold the cases each analyzer was written or improved against, including each
+language's two earlier probes, so they are optimistic by construction, like the Go fixtures.
 
 Limits of all sets: the labels were written by the same project that wrote the scanner, not by an
 independent reviewer; the repositories are small and synthetic.

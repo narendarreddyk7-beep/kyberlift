@@ -4,10 +4,10 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/status-pre--release%200.5.0-F2A65A?style=flat-square" alt="status: pre-release 0.5.0">
+<img src="https://img.shields.io/badge/status-pre--release%200.6.0-F2A65A?style=flat-square" alt="status: pre-release 0.6.0">
 <img src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
-<img src="https://img.shields.io/badge/detection-measured%20on%20194%20labelled%20repos-6FE3C4?style=flat-square" alt="detection: measured on 194 labelled repositories, misses published">
+<img src="https://img.shields.io/badge/detection-measured%20on%20244%20labelled%20repos-6FE3C4?style=flat-square" alt="detection: measured on 244 labelled repositories, misses published">
 <img src="https://img.shields.io/badge/pull%20requests-never%20merged%20for%20you-6C8CE8?style=flat-square" alt="pull requests are never merged for you">
 <img src="https://img.shields.io/badge/licence-MIT-8FA3C4?style=flat-square" alt="MIT licence">
 
@@ -110,25 +110,26 @@ the migration options for that finding:
 | ✅ Works | 🚧 Not yet |
 |---|---|
 | Scanning **Go** source code, and **Python** and **Java** for detection only (find and report; no automatic fixes) | Any other language; fixes for Python or Java |
-| Go: RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings and TLS 1.2 cipher suites, JWT signing methods, `net/http` TLS, SSH, NaCl box, post-quantum code, and key methods such as `key.Sign(...)` followed across the files of a package. Python: `cryptography`, PyCryptodome, PyJWT and python-jose, PyNaCl, paramiko keys, `ssl`. Java: the standard JCA factories (`KeyPairGenerator`, `Signature`, `Cipher`, `KeyAgreement`, `KEM`), TLS contexts and named groups, jjwt, Nimbus and auth0 JWT, part of Bouncy Castle | Go: type switches, generics, closures, functions of other packages. Python: methods on key objects, JWT algorithms held in constants, `requests` TLS. Java: names in fields or other classes, OkHttp, `SSLSocketFactory` — [all listed](docs/benchmark.md) |
+| Go: RSA, DSA, ECDSA, Ed25519, ECDH, X.509, TLS settings and TLS 1.2 cipher suites, JWT signing methods, `net/http` TLS, SSH, NaCl box, post-quantum code, and key methods such as `key.Sign(...)` followed across the files of a package. Python: `cryptography`, PyCryptodome, PyJWT and python-jose, PyNaCl, paramiko keys and connections, `ssl`, TLS opened by `requests` and `urllib3`. Java: the standard JCA factories (`KeyPairGenerator`, `Signature`, `Cipher`, `KeyAgreement`, `KEM`), TLS contexts and named groups, OkHttp, jjwt, Nimbus and auth0 JWT, part of Bouncy Castle | Go: methods reached through generic types, function-typed fields, or structs returned by another package. Python: methods on key objects, JWT algorithms held in class attributes. Java: names in constants of other files or set in constructors, `HttpsURLConnection` — [all listed](docs/benchmark.md) |
 | Automatic fixes for **TLS key exchange** and the Go version it needs | Certificates and signatures, which need standards the ecosystem hasn't finished adopting |
 | Verifying a patch by really building and testing the code | Doing that on *your* repositories without extra setup — it needs the [sandbox](docs/security/sandbox.md) (Docker with gVisor), which is tested under gVisor in CI but has had no outside review |
 | CLI, web dashboard, HTTP API, accounts and roles, GitHub pull requests, and background jobs with live progress | Single sign-on, cancelling a running job |
 
-**Measured, not claimed.** 194 small labelled repositories, in seven sets. Across all of them the
-scanner raised **four false alarms** (one in Go, three in Java). Three are "not resolved" on a line
-where a reviewer can read the answer; the fourth reports an algorithm name where a field is defined
-instead of where it is used. None of them reports cryptography that is not there. It has also been
+**Measured, not claimed.** 244 small labelled repositories, in seven sets. Across all of them the
+scanner raised **three false alarms** (three in Java). Two are "not resolved" on a line where a
+reviewer can read the answer; the third reports an algorithm name where a constant is defined, in
+another file, instead of where it is used. None of them reports cryptography that is not there. It has also been
 run on 14 well-known open-source projects, with every finding sampled and every miss traced:
 [`docs/real-world-trial.md`](docs/real-world-trial.md).
 
-What it misses is published too. On a held-out set written specifically to defeat it (type
-switches, generics, closures, functions of other packages, structs held in maps), it finds **38%**
-of what a reviewer would mark. The set is replaced every time the scanner is improved against it;
-the earlier ones scored 40%, 40% and 36% when new, so the improvements close measured gaps without
-yet moving this number much. On the regression set it finds **100%**. Real code sits
-between the two. On their own current held-out sets the Python analyzer finds **69%** and the Java analyzer **59%**
-(their first held-out sets scored 56% and 50% when new). Every individual miss is named in
+What it misses is published too. Each language has a held-out set, written after the latest
+detection changes and scored once, never tuned against. On the current ones the Go scanner finds
+**78%** of what a reviewer would mark, the Python analyzer **91%** and the Java analyzer **80%**.
+Read these with care: this round's sets mix new shapes of the patterns just fixed with ordinary
+code and negatives, so they are less adversarial than the earlier Go sets, which were built to defeat
+the scanner and scored 40%, 40%, 36% and 38% when new (Python's earlier sets 56% and 69%, Java's 50%
+and 59%). The same project wrote the scanner and the sets. On the regression sets it finds
+**100%**. Every individual miss is named in
 [`docs/benchmark.md`](docs/benchmark.md), and the test suite checks those numbers so they cannot
 drift from the code — including a test that fails if the held-out set ever stops finding
 weaknesses, so the measure cannot quietly turn into a victory lap.
@@ -225,7 +226,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: narendarreddyk7-beep/kyberlift@v0.5.0
+      - uses: narendarreddyk7-beep/kyberlift@v0.6.0
 ```
 
 On a pull request it compares the change with its base and fails only when the change **adds**

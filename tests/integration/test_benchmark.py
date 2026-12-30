@@ -51,13 +51,14 @@ def test_every_false_alarm_is_a_less_specific_report_of_labelled_crypto(name):
     """The README claims the scanner never reports cryptography that is not there. A false alarm is
     allowed only where it reports labelled cryptography less precisely: on a labelled line under another
     rule (for example "algorithm not resolved" where the label names the algorithm), or under the
-    labelled rule in the same file where the labelled use was missed (an algorithm name reported where
-    it is defined, because the field or constant could not be followed to its use)."""
+    labelled rule in the same repository where the labelled use was missed (an algorithm name reported
+    where it is defined, in the same file or another one, because the field or constant could not be
+    followed to its use)."""
     bench = next(s for s in benchmark.run() if s.name == name)
     for case in bench.cases:
         missed = {(f, n) for f, n, _ in case.fn}
-        missed_rules = {(f, r) for f, _, r in case.fn}
-        stray = [(f, n, r) for f, n, r in case.fp if (f, n) not in missed and (f, r) not in missed_rules]
+        missed_rules = {r for _, _, r in case.fn}
+        stray = [(f, n, r) for f, n, r in case.fp if (f, n) not in missed and r not in missed_rules]
         assert stray == [], f"{name}/{case.name}: reported where nothing is labelled: {stray}"
 
 

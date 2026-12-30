@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kyberlift"
-version = "0.5.0"
+version = "0.6.0"
 description = "Post-quantum cryptography discovery and migration assistant (pre-release, not certified)."
 requires-python = ">=3.12"
 license = "MIT"

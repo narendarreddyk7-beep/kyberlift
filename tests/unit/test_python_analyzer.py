@@ -336,3 +336,84 @@ def test_a_folder_only_the_go_analyzer_skips_is_not_reported_as_unread(tmp_path)
     reasons = {s.path: s.reason for s in result.skipped_dirs}
     assert "Go analyzer only; other languages were scanned there" in reasons["pkg/_internal"]
     assert reasons["node_modules"] == "ignored directory"  # skipped by every analyzer
+
+
+# ---- detection-improvement phase: JWT constants, PyJWT classes, paramiko Transport, HTTPS clients ----
+
+
+@pytest.mark.parametrize(
+    ("src", "want"),
+    [
+        ('import jwt\nALG = "RS512"\ndef f(c, k):\n    return jwt.encode(c, k, algorithm=ALG)\n', ["py-jwt-sign"]),
+        (
+            'import jwt\nOK = ("ES256", "EdDSA")\ndef f(t, k):\n    return jwt.decode(t, k, algorithms=OK)\n',
+            ["py-jwt-sign", "py-jwt-sign"],
+        ),
+        ('import jwt\nALG: str = "PS256"\ndef f(c, k):\n    return jwt.encode(c, k, ALG)\n', ["py-jwt-sign"]),
+        ('from jwt import PyJWT\ndef f(c, k):\n    return PyJWT().encode(c, k, algorithm="PS256")\n', ["py-jwt-sign"]),
+        (
+            'import jwt\nj = jwt.PyJWS()\ndef f(t, k):\n    return j.decode(t, k, algorithms=["RS256"])\n',
+            ["py-jwt-sign"],
+        ),
+        (
+            "import paramiko\ndef f(sock, key):\n    t = paramiko.Transport(sock)\n"
+            '    t.connect(username="u", pkey=key)\n',
+            ["py-ssh-publickey-auth"],
+        ),
+        (
+            'import paramiko\ndef f(sock, key):\n    t = paramiko.Transport(sock)\n    t.start_client()\n    t.auth_publickey("u", key)\n',
+            ["py-ssh-publickey-auth"],
+        ),
+        ("import requests\ndef f(url):\n    return requests.get(url, timeout=10)\n", ["py-tls-context"]),
+        ("import urllib3\nhttp = urllib3.PoolManager()\n", ["py-tls-context"]),
+    ],
+)
+def test_detection_phase_patterns_are_found(src, want):
+    assert rules(src) == want
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        'import jwt\nALG = "HS256"\ndef f(c, k):\n    return jwt.encode(c, k, algorithm=ALG)\n',
+        'import jwt\nALG = "RS256"\nALG = "HS256"\ndef f(c, k):\n    return jwt.encode(c, k, algorithm=ALG)\n',
+        'import jwt\nALG = "RS256"\ndef f(c, k, ALG):\n    return jwt.encode(c, k, algorithm=ALG)\n',
+        'import jwt\ndef f(c, k):\n    ALG = "RS256"\n    return jwt.encode(c, k, algorithm=ALG)\n',
+        'import jwt\nfrom other import Codec\ndef f(c, k):\n    return Codec().encode(c, k, algorithm="PS256")\n',
+        'from jwt import PyJWT\ndef f(c, k):\n    return PyJWT().encode(c, k, algorithm="HS256")\n',
+        'import paramiko\ndef f(sock):\n    t = paramiko.Transport(sock)\n    t.connect(username="u", password="p")\n',
+        'import paramiko\ndef f(sock):\n    t = paramiko.Transport(sock)\n    t.connect(username="u", pkey=None)\n',
+        'import paramiko\nfrom db import Pool\ndef f(key):\n    p = Pool()\n    p.connect(pkey=key)\n    p.auth_publickey("u", key)\n',
+        'import requests\ndef f():\n    return requests.get("http://localhost:8080/health")\n',
+        "def get(url):\n    return url\nrequests = None\ndef f(url):\n    return get(url)\n",
+    ],
+)
+def test_detection_phase_lookalikes_stay_unreported(src):
+    assert [r for r in rules(src) if r != "py-import-only"] == []
+
+
+def test_https_clients_are_reported_once_per_file_with_the_other_calls_listed():
+    src = (
+        "import requests\n"
+        "def a(u):\n    return requests.get(u)\n"
+        "def b(u):\n    return requests.post(u)\n"
+        "def c():\n    return requests.get('http://plain.example')\n"
+        "s = requests.Session()\n"
+    )
+    found, _ = analyze_source("app.py", src)
+    tls = [f for f in found if f["rule_id"] == "py-tls-context"]
+    assert len(tls) == 1
+    assert tls[0]["start_line"] == 3
+    assert tls[0]["attributes"]["calls_in_file"] == 3
+    assert tls[0]["attributes"]["other_call_lines"] == [5, 8]
+    assert tls[0]["confidence"] == "MEDIUM"
+
+
+def test_a_jwt_algorithm_from_a_constant_names_the_constant():
+    found, _ = analyze_source(
+        "t.py", 'import jwt\nALG = "ES384"\ndef f(c, k):\n    return jwt.encode(c, k, algorithm=ALG)\n'
+    )
+    (jwt_finding,) = found
+    assert jwt_finding["attributes"]["algorithm_constant"] == "ALG"
+    assert jwt_finding["attributes"]["algorithm_constant_line"] == 2
+    assert "module constant ALG" in jwt_finding["assumptions"][0]

@@ -33,6 +33,7 @@ type pkgFacts struct {
 	alias       map[string]cryptoType            // type A = *rsa.PrivateKey
 	funcResult  map[string][]cryptoType          // "f" or "T.m" -> results (zero value: not a key type)
 	fieldStruct map[string]map[string]string     // struct -> field -> struct of this package it holds
+	fieldParam  map[string]map[string]int        // generic struct -> field -> index of the type parameter it has
 	// Other packages of the same module, by import path. Shared by every package of one scan.
 	others map[string]*pkgFacts
 }
@@ -42,6 +43,7 @@ func newPkgFacts() *pkgFacts {
 		fieldType: map[string]map[string]cryptoType{}, embedded: map[string][]string{},
 		alias: map[string]cryptoType{}, funcResult: map[string][]cryptoType{},
 		fieldStruct: map[string]map[string]string{}, others: map[string]*pkgFacts{},
+		fieldParam: map[string]map[string]int{},
 	}
 }
 
@@ -112,11 +114,25 @@ func (p *pkgFacts) addFile(src []byte) {
 				if !ok {
 					continue
 				}
+				if it, ok := ts.Type.(*ast.InterfaceType); ok {
+					p.addInterface(c, ts.Name.Name, it)
+					continue
+				}
 				st, ok := ts.Type.(*ast.StructType)
 				if !ok || st.Fields == nil {
 					continue
 				}
+				params := typeParamIndex(ts.TypeParams)
 				for _, fld := range st.Fields.List {
+					if idx, ok := params[typeParamName(fld.Type)]; ok && len(fld.Names) > 0 {
+						if p.fieldParam[ts.Name.Name] == nil {
+							p.fieldParam[ts.Name.Name] = map[string]int{}
+						}
+						for _, name := range fld.Names {
+							p.fieldParam[ts.Name.Name][name.Name] = idx
+						}
+						continue
+					}
 					if len(fld.Names) == 0 {
 						if name := structName(fld.Type); name != "" {
 							p.embedded[ts.Name.Name] = append(p.embedded[ts.Name.Name], name)
@@ -147,19 +163,7 @@ func (p *pkgFacts) addFile(src []byte) {
 			if x.Type.Results == nil {
 				continue
 			}
-			var results []cryptoType
-			tracked := false
-			for _, fld := range x.Type.Results.List {
-				t, ok := c.typeExpr(fld.Type)
-				tracked = tracked || ok
-				n := len(fld.Names)
-				if n == 0 {
-					n = 1
-				}
-				for i := 0; i < n; i++ {
-					results = append(results, t)
-				}
-			}
+			results, tracked := resultTypes(c, x.Type.Results)
 			if !tracked {
 				continue
 			}
@@ -174,6 +178,82 @@ func (p *pkgFacts) addFile(src []byte) {
 			p.funcResult[key] = results
 		}
 	}
+}
+
+// addInterface records the declared results of an interface's methods, so that
+// k.Signing() on a value of interface type Keys is typed like a method of a struct.
+func (p *pkgFacts) addInterface(c *fileCtx, name string, it *ast.InterfaceType) {
+	if it.Methods == nil {
+		return
+	}
+	for _, m := range it.Methods.List {
+		ft, ok := m.Type.(*ast.FuncType)
+		if !ok || len(m.Names) != 1 || ft.Results == nil {
+			continue
+		}
+		if results, ok := resultTypes(c, ft.Results); ok {
+			p.funcResult[name+"."+m.Names[0].Name] = results
+		}
+	}
+}
+
+// resultTypes reads a function's declared results; ok is false when none is a key type.
+func resultTypes(c *fileCtx, list *ast.FieldList) ([]cryptoType, bool) {
+	var results []cryptoType
+	tracked := false
+	for _, fld := range list.List {
+		t, ok := c.typeExpr(fld.Type)
+		tracked = tracked || ok
+		n := len(fld.Names)
+		if n == 0 {
+			n = 1
+		}
+		for i := 0; i < n; i++ {
+			results = append(results, t)
+		}
+	}
+	return results, tracked
+}
+
+// typeParamIndex maps the type parameter names of a generic declaration to their position.
+func typeParamIndex(list *ast.FieldList) map[string]int {
+	out := map[string]int{}
+	if list == nil {
+		return out
+	}
+	i := 0
+	for _, fld := range list.List {
+		for _, n := range fld.Names {
+			out[n.Name] = i
+			i++
+		}
+	}
+	return out
+}
+
+// typeParamName names the type parameter a field is declared with (T or *T), or "".
+func typeParamName(e ast.Expr) string {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// typeArgs splits a generic instantiation Holder[A] or Holder[A, B] into its base and arguments.
+func typeArgs(e ast.Expr) (ast.Expr, []ast.Expr) {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	switch x := e.(type) {
+	case *ast.IndexExpr:
+		return x.X, []ast.Expr{x.Index}
+	case *ast.IndexListExpr:
+		return x.X, x.Indices
+	}
+	return nil, nil
 }
 
 // field finds a key-typed field of a struct, following embedded structs the
@@ -369,6 +449,9 @@ func (c *fileCtx) structRef(e ast.Expr) string {
 	if star, ok := e.(*ast.StarExpr); ok {
 		e = star.X
 	}
+	if base, _ := typeArgs(e); base != nil {
+		e = base // Holder[*ecdsa.PrivateKey] is a Holder
+	}
 	if name := structName(e); name != "" {
 		return name
 	}
@@ -398,6 +481,27 @@ func (c *fileCtx) structOf(e ast.Expr) string {
 			return ""
 		}
 		return c.facts.fieldStructOf(base, x.Sel.Name)
+	case *ast.IndexExpr: // entries[i] or byID[id] of a slice or map of structs
+		if id, ok := unparen(x.X).(*ast.Ident); ok && id.Obj != nil {
+			return c.elemStruct[id.Obj]
+		}
+	case *ast.StarExpr:
+		return c.structOf(x.X)
+	}
+	return ""
+}
+
+// elemStructExpr names the struct held by a slice, array, map or channel type, or "".
+func (c *fileCtx) elemStructExpr(e ast.Expr) string {
+	switch x := unparen(e).(type) {
+	case *ast.ArrayType:
+		return c.structRef(x.Elt)
+	case *ast.MapType:
+		return c.structRef(x.Value)
+	case *ast.Ellipsis:
+		return c.structRef(x.Elt)
+	case *ast.ChanType:
+		return c.structRef(x.Value)
 	}
 	return ""
 }
@@ -427,9 +531,17 @@ func (c *fileCtx) declare(names []*ast.Ident, typ ast.Expr) {
 	_, isChan := unparen(typ).(*ast.ChanType)
 	st := c.structRef(typ)
 	ssh := c.isSSHConfigType(typ)
+	elemSt := c.elemStructExpr(typ)
+	_, args := typeArgs(typ)
 	for _, n := range names {
 		if n.Obj == nil {
 			continue
+		}
+		if elemSt != "" {
+			c.elemStruct[n.Obj] = elemSt
+		}
+		if len(args) > 0 {
+			c.symArgs[n.Obj] = args
 		}
 		switch {
 		case isKey:
@@ -502,11 +614,48 @@ func (c *fileCtx) indexTypes() {
 			if id, ok := v.(*ast.Ident); ok && id.Obj != nil {
 				if t, ok := c.exprElem(x.X); ok {
 					c.symType[id.Obj] = t
+				} else if src, ok := unparen(x.X).(*ast.Ident); ok && src.Obj != nil && c.elemStruct[src.Obj] != "" {
+					c.recvType[id.Obj] = c.elemStruct[src.Obj] // for _, s := range slots, slots []slot
 				}
 			}
+		case *ast.TypeSwitchStmt:
+			c.narrowTypeSwitch(x)
 		}
 		return true
 	})
+}
+
+// narrowTypeSwitch types the switch variable inside each case that names exactly one
+// key type: in `switch k := v.(type) { case *rsa.PrivateKey: k.Sign(...) }` k is an RSA
+// key in that clause only. The parser gives every clause the same object, so each use
+// is typed by itself rather than the variable.
+func (c *fileCtx) narrowTypeSwitch(ts *ast.TypeSwitchStmt) {
+	as, ok := ts.Assign.(*ast.AssignStmt)
+	if !ok || len(as.Lhs) != 1 {
+		return
+	}
+	v, ok := as.Lhs[0].(*ast.Ident)
+	if !ok || v.Obj == nil {
+		return
+	}
+	for _, st := range ts.Body.List {
+		cc, ok := st.(*ast.CaseClause)
+		if !ok || len(cc.List) != 1 {
+			continue // default, or several types: the variable keeps the switched value's type
+		}
+		t, ok := c.typeExpr(cc.List[0])
+		if !ok {
+			continue
+		}
+		for _, s := range cc.Body {
+			ast.Inspect(s, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Obj == v.Obj {
+					c.identType[id] = t
+				}
+				return true
+			})
+		}
+	}
 }
 
 // bind types an assignment target from the value assigned to it.
@@ -532,6 +681,17 @@ func (c *fileCtx) bind(obj *ast.Object, rhs []ast.Expr, i, n int) {
 			c.sshVar[obj] = true
 		} else if st := c.structRef(lit.Type); st != "" {
 			c.recvType[obj] = st
+			if _, args := typeArgs(lit.Type); len(args) > 0 {
+				c.symArgs[obj] = args
+			}
+		} else if st := c.elemStructExpr(lit.Type); st != "" {
+			c.elemStruct[obj] = st
+		}
+	}
+	// load := func() *rsa.PrivateKey { ... }: a later load() returns what the literal declares.
+	if fl, ok := e.(*ast.FuncLit); ok && fl.Type.Results != nil {
+		if results, ok := resultTypes(c, fl.Type.Results); ok {
+			c.funcVar[obj] = results
 		}
 	}
 }
@@ -597,7 +757,11 @@ func (c *fileCtx) valueType(rhs []ast.Expr, i, n int) (cryptoType, bool) {
 func (c *fileCtx) callResults(call *ast.CallExpr) ([]cryptoType, bool) {
 	fun := unparen(call.Fun)
 	if id, ok := fun.(*ast.Ident); ok {
-		// A package-level function; a local variable of the same name shadows it.
+		if id.Obj != nil && id.Obj.Kind == ast.Var {
+			res, ok := c.funcVar[id.Obj] // a variable holding a function literal
+			return res, ok
+		}
+		// A package-level function; any other local of the same name shadows it.
 		if id.Obj != nil && id.Obj.Kind != ast.Fun {
 			return nil, false
 		}
@@ -608,15 +772,26 @@ func (c *fileCtx) callResults(call *ast.CallExpr) ([]cryptoType, bool) {
 	if !ok {
 		return nil, false
 	}
-	if recv, ok := unparen(sel.X).(*ast.Ident); ok && recv.Obj != nil {
-		if st, ok := c.recvType[recv.Obj]; ok {
-			res, ok := c.facts.funcResult[st+"."+sel.Sel.Name]
+	if st := c.structOf(sel.X); st != "" {
+		if path, name, foreign := strings.Cut(st, "\x00"); foreign {
+			other := c.facts.others[path]
+			if other == nil || !ast.IsExported(sel.Sel.Name) {
+				return nil, false
+			}
+			res, ok := other.funcResult[name+"."+sel.Sel.Name]
 			return res, ok
 		}
+		res, ok := c.facts.funcResult[st+"."+sel.Sel.Name]
+		return res, ok
 	}
 	pkg, ok := c.pkgOf(sel.X)
 	if !ok {
 		return nil, false
+	}
+	// A function of another package of the same module, read from its declaration.
+	if other := c.facts.others[pkg]; other != nil && ast.IsExported(sel.Sel.Name) {
+		res, ok := other.funcResult[sel.Sel.Name]
+		return res, ok
 	}
 	byFunc, ok := constructorResults[pkg]
 	if !ok {
@@ -630,11 +805,16 @@ func (c *fileCtx) callResults(call *ast.CallExpr) ([]cryptoType, bool) {
 func (c *fileCtx) exprType(e ast.Expr) (cryptoType, bool) {
 	switch x := unparen(e).(type) {
 	case *ast.Ident:
+		if t, ok := c.identType[x]; ok {
+			return t, true
+		}
 		if x.Obj == nil {
 			return cryptoType{}, false
 		}
 		t, ok := c.symType[x.Obj]
 		return t, ok
+	case *ast.StarExpr: // (*pk) for pk **ecdsa.PrivateKey: the written type already lost its stars
+		return c.exprType(x.X)
 	case *ast.UnaryExpr:
 		if x.Op == token.ARROW {
 			return c.exprElem(x.X) // <-ch
@@ -651,7 +831,16 @@ func (c *fileCtx) exprType(e ast.Expr) (cryptoType, bool) {
 		if st == "" {
 			return cryptoType{}, false
 		}
-		return c.facts.field(st, x.Sel.Name)
+		if t, ok := c.facts.field(st, x.Sel.Name); ok {
+			return t, true
+		}
+		// A field declared with a type parameter: Holder[*ecdsa.PrivateKey].Key.
+		if idx, ok := c.facts.fieldParam[st][x.Sel.Name]; ok {
+			if base, ok := unparen(x.X).(*ast.Ident); ok && base.Obj != nil && idx < len(c.symArgs[base.Obj]) {
+				return c.typeExpr(c.symArgs[base.Obj][idx])
+			}
+		}
+		return cryptoType{}, false
 	case *ast.IndexExpr:
 		return c.exprElem(x.X)
 	case *ast.CallExpr:
